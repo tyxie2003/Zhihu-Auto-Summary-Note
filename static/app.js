@@ -17,6 +17,7 @@
   $('reading-density').value=document.body.dataset.density;
   function toast(message) { $('toast').textContent=message; $('toast').classList.remove('hidden'); clearTimeout(toastTimer); toastTimer=setTimeout(()=>$('toast').classList.add('hidden'),5200); }
   function node(tag, className, text) { const el=document.createElement(tag); if(className)el.className=className; if(text!=null)el.textContent=text; return el; }
+  function compactParagraphs(text) { return String(text).replace(/\r\n?/g,'\n').replace(/\n(?:[ \t\u00a0\u3000]*\n)+/g,'\n'); }
   async function request(path, body) {
     const headers = {'X-ZN-Token':token};
     if (body !== undefined) headers['Content-Type']='application/json';
@@ -98,9 +99,9 @@
       paragraph.append(document.createTextNode('：'));
       let body=n.summary;
       if(!body){body=n.status==='incomplete'?'请展开全文后重新采集。':n.status==='existing'?'旧文档已记录，已跳过。':n.status==='summarizing'?'正在整理…':n.status==='queued'?'已排队。':n.status==='error'?(n.error||'生成失败，正文已保留，可重试。'):'正文已保存，等待整理。';}
-      paragraph.append(node('span','note-body'+(!n.summary?' pending':''),body));
+      paragraph.append(node('span','note-body'+(!n.summary?' pending':''),compactParagraphs(body)));
       card.append(paragraph);
-      if(n.thought)card.append(node('div','note-thought','我的思考：'+n.thought));
+      if(n.thought)card.append(node('div','note-thought','我的思考：'+compactParagraphs(n.thought)));
       const rail=node('div','note-tools');
       if(n.error||(n.warnings||[]).length){
         card.classList.add('has-alert');

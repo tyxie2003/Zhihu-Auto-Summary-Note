@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parent
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 MAX_SOURCE_CHARS = 2_000_000
 MAX_SUMMARY_INPUT = 60_000
-VERSION = "0.1.4"
+VERSION = "0.1.5"
 DEFAULT_MODEL = "gpt-6.1-terra"
 
 DEFAULT_STYLE_RULES = """按我的 streamline-my-style 风格整理成方便回看的中文笔记：
