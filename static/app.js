@@ -5,6 +5,7 @@
   const statusNames = {pending:'待整理',queued:'排队中',summarizing:'正在整理',done:'已整理',incomplete:'待补全文',error:'生成失败',existing:'原文档已有'};
   let state = {notes:[],settings:{},stats:{}};
   let firstLoad = true, editingId = null, toastTimer, lastNotesSignature = '', inFlight = false;
+  let stateEpoch = 0, deletingId = null;
   let editorReturnFocus=null,sourceReturnFocus=null;
   const tokenFromUrl = new URLSearchParams(location.hash.slice(1)).get('token');
   if (tokenFromUrl) {
@@ -45,29 +46,35 @@
     $('key-state').textContent=s.has_api_key?'已设置':'尚未设置';
     $('api-key').placeholder=s.has_api_key?'留空保留现有 Key':'只在你自己的电脑上填写';
   }
+  function applyState(nextState, force=false) {
+    state=nextState;
+    connection(true,'本机已连接'); $('auth-notice').classList.add('hidden');
+    $('total-count').textContent=state.stats.total??state.notes.length;
+    for (const kind of ['done','pending','incomplete','existing']) $('stat-'+kind).textContent=state.stats[kind]||0;
+    const autoReady=!!(state.settings.auto_summarize&&state.settings.has_api_key&&state.settings.model);
+    $('ai-notice').textContent=autoReady?'自动整理：开':'自动整理：关';
+    $('ai-notice').classList.toggle('enabled',autoReady);
+    const pendingCount=state.notes.filter(n=>n.complete&&['pending','error'].includes(n.status)).length;
+    $('summarize-all').disabled=!pendingCount;
+    $('summarize-all').classList.toggle('hidden',!pendingCount);
+    $('summarize-all').textContent=`整理待处理 (${pendingCount})`;
+    $('export-md').disabled=!state.notes.some(n=>n.status==='done');
+    $('export-json').disabled=!state.notes.length;
+    $('export-chat').disabled=!state.notes.some(n=>!['done','existing'].includes(n.status));
+    if(firstLoad){refreshSettings();firstLoad=false;}
+    const signature=JSON.stringify(state.notes);
+    const readingDetails=$('notes-list').querySelector('.dropdown[open]')||$('edit-dialog').open||$('source-dialog').open;
+    if(force||(signature!==lastNotesSignature&&!readingDetails)){renderNotes();lastNotesSignature=signature;}
+  }
   async function refresh() {
     if (inFlight) return;
     inFlight=true;
+    const epoch=stateEpoch;
     try {
-      state=await api('/api/state');
-      connection(true,'本机已连接'); $('auth-notice').classList.add('hidden');
-      $('total-count').textContent=state.stats.total??state.notes.length;
-      for (const kind of ['done','pending','incomplete','existing']) $('stat-'+kind).textContent=state.stats[kind]||0;
-      const autoReady=!!(state.settings.auto_summarize&&state.settings.has_api_key&&state.settings.model);
-      $('ai-notice').textContent=autoReady?'自动整理：开':'自动整理：关';
-      $('ai-notice').classList.toggle('enabled',autoReady);
-      const pendingCount=state.notes.filter(n=>n.complete&&['pending','error'].includes(n.status)).length;
-      $('summarize-all').disabled=!pendingCount;
-      $('summarize-all').classList.toggle('hidden',!pendingCount);
-      $('summarize-all').textContent=`整理待处理 (${pendingCount})`;
-      $('export-md').disabled=!state.notes.some(n=>n.status==='done');
-      $('export-json').disabled=!state.notes.length;
-      $('export-chat').disabled=!state.notes.some(n=>!['done','existing'].includes(n.status));
-      if(firstLoad){refreshSettings();firstLoad=false;}
-      const signature=JSON.stringify(state.notes);
-      const readingDetails=$('notes-list').querySelector('.dropdown[open]')||$('edit-dialog').open||$('source-dialog').open;
-      if(signature!==lastNotesSignature&&!readingDetails){renderNotes();lastNotesSignature=signature;}
+      const nextState=await api('/api/state');
+      if(epoch===stateEpoch)applyState(nextState);
     } catch(error) {
+      if(epoch!==stateEpoch)return;
       connection(false,error.status===401||error.status===403?'请从启动窗口打开':'本地服务尚未连接');
       if([401,403].includes(error.status))$('auth-notice').classList.remove('hidden');
     } finally { inFlight=false; }
@@ -111,13 +118,15 @@
         flag.addEventListener('click',()=>openSource(n,flag));rail.append(flag);
       }
       const menu=node('details','dropdown note-menu'),trigger=node('summary',null,'⋯');
-      trigger.setAttribute('aria-label','笔记操作：'+title);trigger.title='编辑、查看正文等操作';
+      trigger.setAttribute('aria-label','笔记操作：'+title);trigger.title='编辑、删除、查看正文';
       const actions=node('div','menu-panel');
       actions.append(node('p','menu-meta',(n.author||'作者未识别')+' · '+(statusNames[n.status]||n.status)));
       if(n.complete&&['pending','error'].includes(n.status)){const generate=node('button',null,n.status==='error'?'重试整理':'生成笔记');generate.addEventListener('click',()=>summarize(n.id,generate));actions.append(generate);}
       if(!['summarizing','queued','existing'].includes(n.status)){const edit=node('button',null,n.summary?'编辑笔记 / 我的思考':'手动写笔记');edit.addEventListener('click',()=>openEditor(n,trigger));actions.append(edit);}
       const source=node('button',null,'查看采集正文');source.addEventListener('click',()=>openSource(n,trigger));actions.append(source);
       const original=node('a',null,'打开知乎原文 ↗');setSourceLink(original,n.url);actions.append(original);
+      const remove=node('button','danger delete-note','删除笔记');remove.type='button';remove.disabled=deletingId!==null;
+      remove.addEventListener('click',()=>deleteNote(n,trigger));actions.append(remove);
       menu.append(trigger,actions);wireMenu(menu);rail.append(menu);card.append(rail);group.append(card);
     }
   }
@@ -133,6 +142,7 @@
     menu.addEventListener('toggle',()=>{const row=menu.closest('.note');if(row)row.classList.toggle('menu-open',menu.open);if(!menu.open)return;closeMenus(menu);menu.classList.remove('opens-up');const box=menu.getBoundingClientRect(),panel=menu.querySelector('.menu-panel');menu.classList.toggle('opens-up',box.bottom+panel.offsetHeight>window.innerHeight-12&&box.top>panel.offsetHeight+12);});
   }
   function openSource(n,returnFocus=document.activeElement){
+    if(deletingId===n.id){toast('正在删除这条笔记。');return;}
     sourceReturnFocus=returnFocus;closeMenus();$('source-title').textContent=n.title||n.summary_title||'采集正文';
     $('source-meta').textContent=[n.captured_date,n.author||'作者未识别',statusNames[n.status],`${(n.text||'').length.toLocaleString()} 字符`].filter(Boolean).join(' · ');
     $('source-warnings').replaceChildren();
@@ -144,7 +154,28 @@
     button.disabled=true;
     try{const result=await api('/api/summarize',id?{id}:{all:true});toast(result.message||'已加入整理队列。');await refresh();}catch(error){toast(error.message);}finally{button.disabled=false;}
   }
-  function openEditor(n,returnFocus=document.activeElement){editorReturnFocus=returnFocus;closeMenus();editingId=n.id;$('edit-title').value=n.summary_title||n.title||'';$('edit-summary').value=n.summary||'';$('edit-thought').value=n.thought||'';$('edit-dialog').showModal();}
+  async function deleteNote(n,returnFocus){
+    if(deletingId!==null){toast('正在删除，请稍候。');return;}
+    closeMenus();
+    const title=n.summary_title||n.title||'这条笔记';
+    if(!window.confirm(`删除“${title}”？\n采集正文、摘要和我的思考会一起删除，无法撤销。`)){returnFocus.focus();return;}
+    deletingId=n.id;
+    document.querySelectorAll('.delete-note').forEach(button=>{button.disabled=true;});
+    try{
+      const result=await api('/api/note/delete',{id:n.id});
+      stateEpoch++;
+      applyState(result.state,true);
+      if(!$('edit-dialog').open&&!$('source-dialog').open)$('search').focus();
+      toast('笔记已删除。');
+    }catch(error){
+      toast(error.message);
+      if(returnFocus.isConnected&&!$('edit-dialog').open&&!$('source-dialog').open)returnFocus.focus();
+    }finally{
+      deletingId=null;
+      document.querySelectorAll('.delete-note').forEach(button=>{button.disabled=false;});
+    }
+  }
+  function openEditor(n,returnFocus=document.activeElement){if(deletingId===n.id){toast('正在删除这条笔记。');return;}editorReturnFocus=returnFocus;closeMenus();editingId=n.id;$('edit-title').value=n.summary_title||n.title||'';$('edit-summary').value=n.summary||'';$('edit-thought').value=n.thought||'';$('edit-dialog').showModal();}
   async function download(path,filename){try{const response=await request(path);const blob=await response.blob();const url=URL.createObjectURL(blob);const a=node('a');a.href=url;a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}catch(error){toast(error.message);}}
   document.querySelectorAll('[data-tab]').forEach(el=>el.addEventListener('click',()=>tab(el.dataset.tab)));
   $('go-setup').addEventListener('click',()=>tab('setup'));$('setup-to-settings').addEventListener('click',()=>tab('settings'));

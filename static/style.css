@@ -90,6 +90,8 @@ main{width:min(1432px,calc(100% - 48px));margin:0 auto}
 .dropdown.opens-up>.menu-panel{top:auto;bottom:calc(100% + 5px)}
 .menu-panel>button,.menu-panel>a{display:flex;align-items:center;justify-content:flex-start;width:100%;min-height:32px;padding:7px 9px;border:0;border-radius:4px;background:transparent;font-size:12px;line-height:1.5;color:var(--ink);text-align:left;text-decoration:none}
 .menu-panel>button:hover,.menu-panel>a:hover{background:var(--soft)}
+.menu-panel>button.danger{color:#a43c31}
+.menu-panel>button.danger:hover{background:#fae9e5}
 .menu-panel>button:disabled:hover{background:transparent}
 .menu-panel hr{margin:5px 3px}
 .menu-meta{padding:4px 9px 7px;margin:0 0 3px;border-bottom:1px solid var(--line);color:var(--muted);font-size:11px;line-height:1.65;overflow-wrap:anywhere}
