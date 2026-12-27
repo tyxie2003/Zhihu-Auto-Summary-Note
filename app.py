@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parent
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 MAX_SOURCE_CHARS = 2_000_000
 MAX_SUMMARY_INPUT = 60_000
-VERSION = "0.1.5"
+VERSION = "0.1.6"
 DEFAULT_MODEL = "gpt-6.1-terra"
 
 DEFAULT_STYLE_RULES = """按我的 streamline-my-style 风格整理成方便回看的中文笔记：
@@ -263,6 +263,7 @@ class App:
         self.lock = threading.RLock()
         self.closed = threading.Event()
         self.jobs = queue.Queue()
+        self._job_tokens = {}
         self.api_callable = api_callable or call_summary_api
         self.db = None
         self.worker = None
@@ -394,7 +395,10 @@ class App:
             return False
         self.db.execute("UPDATE notes SET status='queued',error='' WHERE id=?", (row["id"],))
         self.db.commit()
-        self.jobs.put(row["id"])
+        # A deleted and re-captured id must not inherit an earlier queue entry.
+        token = object()
+        self._job_tokens[row["id"]] = token
+        self.jobs.put((row["id"], token))
         return True
 
     def summarize(self, identity=None, all_notes=False):
@@ -476,6 +480,18 @@ class App:
             self._write_markdown()
             return {"ok": True, "status": status}
 
+    def delete_note(self, identity):
+        if not isinstance(identity, str) or len(identity) > 100 or not re.fullmatch(r"(?:answer|article):[0-9]+", identity):
+            raise UserError("请选择一条有效的知乎笔记进行删除。")
+        with self.lock:
+            cursor = self.db.execute("DELETE FROM notes WHERE id=?", (identity,))
+            self.db.commit()
+            # Invalidate queued and in-flight work without changing imported links.
+            # A request already sent to a provider may finish, but its result is ignored.
+            self._job_tokens.pop(identity, None)
+            self._write_markdown()
+            return {"ok": True, "id": identity, "deleted": cursor.rowcount > 0, "state": self.state()}
+
     def add_existing(self, markdown):
         if not isinstance(markdown, str) or len(markdown) > MAX_REQUEST_BYTES:
             raise UserError("请选择不超过 8 MB 的 Markdown 文档。")
@@ -545,24 +561,34 @@ class App:
     def _work(self):
         while not self.closed.is_set():
             try:
-                identity = self.jobs.get(timeout=0.25)
+                job = self.jobs.get(timeout=0.25)
             except queue.Empty:
                 continue
             try:
-                self._process(identity)
+                self._process(job)
             finally:
                 self.jobs.task_done()
 
-    def _process(self, identity):
+    def _process(self, job):
         with self.lock:
             if self.closed.is_set():
                 return
+            if isinstance(job, tuple):
+                identity, token = job
+            else:
+                # Also allow a direct call for the current job in offline tests.
+                identity, token = job, self._job_tokens.get(job)
+            if token is None or self._job_tokens.get(identity) is not token:
+                return
             row = self.db.execute("SELECT * FROM notes WHERE id=?", (identity,)).fetchone()
             if row is None or row["status"] != "queued":
+                if row is None or row["status"] != "summarizing":
+                    self._job_tokens.pop(identity, None)
                 return
             if not self.configured():
                 self.db.execute("UPDATE notes SET status='pending',error=? WHERE id=?", ("API 设置已清除，请重新设置后生成。", identity))
                 self.db.commit()
+                self._job_tokens.pop(identity, None)
                 return
             item = dict(row)
             settings, key = dict(self.settings), self.api_key
@@ -577,8 +603,9 @@ class App:
             # Do not expose provider errors, HTTP bodies, or exceptions containing API credentials.
             title, summary, error = "", "", "摘要生成失败，正文已保留。请检查模型设置后手动重试。"
         with self.lock:
-            if self.closed.is_set():
+            if self.closed.is_set() or self._job_tokens.get(identity) is not token:
                 return
+            self._job_tokens.pop(identity, None)
             current = self.db.execute("SELECT status,revision FROM notes WHERE id=?", (identity,)).fetchone()
             if current is None or current["status"] != "summarizing":
                 return
@@ -750,6 +777,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = app.summarize(body.get("id"), body.get("all") is True)
             elif path == "/api/note":
                 result = app.save_note(body)
+            elif path == "/api/note/delete":
+                result = app.delete_note(body.get("id"))
             elif path == "/api/existing":
                 result = app.add_existing(body.get("markdown"))
             elif path == "/api/import":
@@ -761,7 +790,7 @@ class Handler(BaseHTTPRequestHandler):
         except UserError as error:
             self._send(400, {"error": str(error)})
         except Exception:
-            self._send(500, {"error": "保存失败，请检查本地数据目录权限和磁盘空间。原始数据不会被主动删除。"})
+            self._send(500, {"error": "操作失败，请检查本地数据目录权限和磁盘空间。"})
 
 
 def main():
