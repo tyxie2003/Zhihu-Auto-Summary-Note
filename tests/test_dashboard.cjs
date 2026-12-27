@@ -100,14 +100,15 @@ function note(id, status = 'done') {
   return {id, status, title: `标题 ${id}`, summary_title: status === 'done' ? `笔记 ${id}` : '',
     summary: status === 'done' ? `观点 ${id}` : '', thought: `思考 ${id}`, author: `作者 ${id}`,
     url: `https://www.zhihu.com/question/100/answer/${id}`, text: `正文 ${id}`, warnings: [],
-    complete: status !== 'incomplete', captured_date: '2026-12-26'};
+    complete: status !== 'incomplete', captured_date: '2026-12-26', category: '其他', category_manual: false};
 }
 const baseline = () => [note('101'), note('102', 'pending'), note('103', 'incomplete'), note('104', 'existing')];
+const categories = ['学习科研', '职场工作', '心理成长', '人际关系', '生活健康', '财经', '科技', '社会人文', '其他'];
 function snapshot(notes) {
   const stats = {total: notes.length, done: 0, pending: 0, incomplete: 0, existing: 0, queued: 0, summarizing: 0, error: 0};
   for (const n of notes) stats[n.status]++;
   stats.pending += stats.queued + stats.summarizing;
-  return {notes: structuredClone(notes), stats, settings: {has_api_key: true, model: 'fixture-model', auto_summarize: false}};
+  return {notes: structuredClone(notes), categories, stats, settings: {has_api_key: true, model: 'fixture-model', auto_summarize: false}};
 }
 async function dashboard(notes = baseline()) {
   const {doc, get} = pageDouble();
@@ -139,6 +140,11 @@ async function dashboard(notes = baseline()) {
     open(id) { const menu = card(id).querySelector('.dropdown'); if (!menu.open) menu.querySelector('summary').click(); return menu; },
     remove(id) { this.open(id); action(id, '删除笔记').click(); },
     writes: () => calls.filter(call => call.url === '/api/note/delete'),
+    categoryWrites: () => calls.filter(call => call.url === '/api/note/category'),
+    categorize(id, category) {
+      this.open(id); const select = card(id).querySelector('.note-category-select');
+      select.value = category; select.emit('change', true); return select;
+    },
     poll() { const count = calls.length; polls[0](); return calls.length > count ? calls.at(-1) : null; }
   };
 }
@@ -152,6 +158,118 @@ test('取消删除：真实菜单事件不发 POST，笔记和焦点保留', asy
   assert.match(h.confirmations[0], /笔记 101/); assert.equal(menu.open, false);
   assert.deepEqual(h.ids(), ['101', '102', '103', '104']); countIs(h, 'total-count', 4);
   assert.equal(h.doc.activeElement, trigger);
+});
+
+test('标题默认折叠，点击只展开当前条目，原文保留独立入口', async () => {
+  const h = await dashboard();
+  for (const card of h.cards()) {
+    const title = card.querySelector('.note-title'), detail = card.querySelector('.note-detail');
+    assert.equal(title.tag, 'button'); assert.equal(title.href, undefined);
+    assert.equal(title.attributes['aria-expanded'], 'false'); assert.equal(detail.hidden, true);
+    assert.equal(title.attributes['aria-controls'], detail.id);
+    assert.equal(card.querySelector('.note-colon').hidden, true);
+  }
+  const card = h.card('101'), title = card.querySelector('.note-title'), detail = card.querySelector('.note-detail');
+  title.click();
+  assert.equal(title.attributes['aria-expanded'], 'true'); assert.equal(detail.hidden, false);
+  assert.equal(card.querySelector('.note-colon').hidden, false);
+  assert(detail.textContent.includes('观点 101')); assert(detail.textContent.includes('思考 101'));
+  assert.equal(detail.querySelector('a').href, note('101').url);
+  assert.equal(detail.querySelector('a').target, '_blank');
+  assert.equal(h.card('102').querySelector('.note-detail').hidden, true);
+  title.click(); assert.equal(detail.hidden, true); assert.equal(h.calls.length, 1);
+});
+
+test('展开状态在轮询、搜索和分类筛选后保留，内容更新仍可见', async () => {
+  const notes = baseline(); notes[0].category = '学习科研'; notes[1].category = '职场工作';
+  const h = await dashboard(notes); h.card('101').querySelector('.note-title').click();
+  h.get('category-filter').value = '职场工作'; h.get('category-filter').emit('change');
+  assert.deepEqual(h.ids(), ['102']); countIs(h, 'visible-count', '1 / 4 条');
+  const updated = structuredClone(notes); updated[0].summary = '更新后的摘要';
+  h.poll().reply(snapshot(updated)); await flush();
+  assert.equal(h.get('category-filter').value, '职场工作'); assert.deepEqual(h.ids(), ['102']);
+  h.get('clear-filters').click();
+  assert.equal(h.card('101').querySelector('.note-detail').hidden, false);
+  assert(h.card('101').querySelector('.note-detail').textContent.includes('更新后的摘要'));
+  h.get('search').value = '102'; h.get('search').emit('input'); assert.deepEqual(h.ids(), ['102']);
+  h.get('clear-filters').click(); assert.equal(h.card('101').querySelector('.note-detail').hidden, false);
+  assert.equal(h.get('clear-filters').classList.contains('hidden'), true);
+  assert.equal(h.doc.activeElement, h.get('search'));
+});
+
+test('全部展开和折叠覆盖筛选外条目，删除后同 ID 重采默认折叠', async () => {
+  const h = await dashboard();
+  h.get('search').value = '101'; h.get('search').emit('input'); h.get('expand-all').click();
+  h.get('clear-filters').click(); assert(h.cards().every(card => !card.querySelector('.note-detail').hidden));
+  h.get('collapse-all').click(); assert(h.cards().every(card => card.querySelector('.note-detail').hidden));
+  h.card('101').querySelector('.note-title').click(); h.remove('101');
+  h.writes()[0].reply({ok: true, state: snapshot(baseline().slice(1))}); await flush();
+  h.poll().reply(snapshot(baseline())); await flush();
+  assert.equal(h.card('101').querySelector('.note-detail').hidden, true);
+});
+
+test('分类与状态、搜索组合筛选，无结果时可一键恢复全部笔记', async () => {
+  const notes = baseline(); notes[0].category = notes[1].category = '学习科研';
+  const h = await dashboard(notes);
+  assert.equal(h.get('category-filter').children.find(option => option.value === '学习科研').textContent, '学习科研 (2)');
+  h.get('category-filter').value = '学习科研'; h.get('category-filter').emit('change');
+  assert.deepEqual(h.ids(), ['101', '102']); countIs(h, 'visible-count', '2 / 4 条');
+  h.get('filter').value = 'pending'; h.get('filter').emit('change'); assert.deepEqual(h.ids(), ['102']);
+  h.get('search').value = '不存在的关键词'; h.get('search').emit('input'); assert.deepEqual(h.ids(), []);
+  const reset = h.get('notes-list').querySelectorAll('button').find(button => button.textContent === '清除筛选');
+  assert(reset); reset.click(); assert.deepEqual(h.ids(), ['101', '102', '103', '104']);
+  assert.equal(h.get('search').value, ''); assert.equal(h.get('filter').value, 'all');
+  assert.equal(h.get('category-filter').value, 'all'); countIs(h, 'visible-count', '4 / 4 条');
+});
+
+test('手动分类立即更新并保护慢轮询，自动分类可以恢复，展开状态保留', async () => {
+  const h = await dashboard(); h.card('101').querySelector('.note-title').click(); const oldPoll = h.poll();
+  h.categorize('101', '学习科研'); const write = h.categoryWrites()[0];
+  assert.equal(write.options.method, 'POST'); assert.deepEqual(JSON.parse(write.options.body), {id: '101', category: '学习科研'});
+  assert.equal(write.options.headers['X-ZN-Token'], 'fixture-token');
+  const manual = baseline(); manual[0].category = '学习科研'; manual[0].category_manual = true;
+  write.reply({ok: true, state: snapshot(manual)}); await flush();
+  oldPoll.reply(snapshot(baseline())); await flush();
+  assert.equal(h.card('101').querySelector('.note-category-select').value, '学习科研');
+  assert.equal(h.card('101').querySelector('.note-detail').hidden, false);
+  assert(h.card('101').querySelector('.note-meta').textContent.includes('学习科研 · 手动分类'));
+  assert.equal(h.get('category-filter').children.find(option => option.value === '学习科研').textContent, '学习科研 (1)');
+  h.categorize('101', ''); assert.deepEqual(JSON.parse(h.categoryWrites()[1].options.body), {id: '101', category: ''});
+  h.categoryWrites()[1].reply({ok: true, state: snapshot(baseline())}); await flush();
+  assert.equal(h.card('101').querySelector('.note-category-select').value, '');
+  assert(h.card('101').querySelector('.note-meta').textContent.includes('其他 · 自动分类'));
+  assert.equal(h.card('101').querySelector('.note-detail').hidden, false);
+});
+
+test('分类失败恢复原选择和数据，解除操作锁后可以重试', async () => {
+  const notes = baseline(); notes[0].category = '科技'; notes[0].category_manual = true;
+  const h = await dashboard(notes), select = h.categorize('101', '财经');
+  h.categoryWrites()[0].reply({error: '测试：分类未保存'}, 500); await flush();
+  assert.equal(select.value, '科技'); assert.equal(h.get('toast').textContent, '测试：分类未保存');
+  assert(h.card('101').querySelector('.note-meta').textContent.includes('科技 · 手动分类'));
+  assert(h.cards().every(card => !card.querySelector('.delete-note').disabled && !card.querySelector('.note-category-select').disabled));
+  h.categorize('101', '财经'); assert.equal(h.categoryWrites().length, 2);
+  const updated = structuredClone(notes); updated[0].category = '财经';
+  h.categoryWrites()[1].reply({ok: true, state: snapshot(updated)}); await flush();
+  assert.equal(h.card('101').querySelector('.note-category-select').value, '财经');
+});
+
+test('分类和删除互相锁定，重绘保留锁，同时保留另一条笔记的编辑草稿', async () => {
+  const h = await dashboard(); h.categorize('101', '科技');
+  h.action('102', '删除笔记').emit('click', true);
+  h.categorize('102', '财经'); assert.equal(h.categoryWrites().length, 1); assert.equal(h.writes().length, 0);
+  const next = baseline(); next[2].title = '其他更新';
+  h.get('collapse-all').click(); h.poll().reply(snapshot(next)); await flush();
+  assert(h.cards().every(card => card.querySelector('.delete-note').disabled && card.querySelector('.note-category-select').disabled));
+  h.action('102', '手动写笔记').click(); h.get('edit-summary').value = '未提交草稿'; h.get('edit-summary').focus();
+  next[0].category = '科技'; next[0].category_manual = true;
+  h.categoryWrites()[0].reply({ok: true, state: snapshot(next)}); await flush();
+  assert.equal(h.get('edit-dialog').open, true); assert.equal(h.get('edit-summary').value, '未提交草稿');
+  assert.equal(h.doc.activeElement, h.get('edit-summary')); h.get('cancel-edit').click();
+  h.remove('101'); h.categorize('102', '财经'); assert.equal(h.categoryWrites().length, 1);
+  assert.equal(h.card('102').querySelector('.note-category-select').value, '');
+  h.writes()[0].reply({ok: true, state: snapshot(next.slice(1))}); await flush();
+  assert(h.cards().every(card => !card.querySelector('.note-category-select').disabled));
 });
 
 test('成功删除：只删目标，立即更新列表、各项计数、导出和空列表状态', async () => {

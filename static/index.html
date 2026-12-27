@@ -23,7 +23,7 @@
     <section id="view-notes" class="view">
       <h1 class="sr-only">我的知乎笔记</h1>
       <div class="toolbar">
-        <div class="filters"><label class="sr-only" for="search">搜索笔记</label><input id="search" type="search" placeholder="搜索笔记、观点、作者…"><label class="sr-only" for="filter">筛选状态</label><select id="filter"><option value="all">全部状态</option><option value="done">已整理</option><option value="pending">待整理</option><option value="incomplete">待补全文</option><option value="error">生成失败</option><option value="existing">原文档已有</option></select></div>
+        <div class="filters"><label class="sr-only" for="search">搜索笔记</label><input id="search" type="search" placeholder="搜索笔记、观点、作者…"><label class="sr-only" for="filter">筛选状态</label><select id="filter"><option value="all">全部状态</option><option value="done">已整理</option><option value="pending">待整理</option><option value="incomplete">待补全文</option><option value="error">生成失败</option><option value="existing">原文档已有</option></select><label class="sr-only" for="category-filter">筛选分类</label><select id="category-filter"><option value="all">全部分类</option></select></div>
         <button id="ai-notice" class="quiet auto-status" title="打开 AI 设置">自动整理：关</button>
         <div class="toolbar-actions">
           <button id="summarize-all" class="primary hidden">整理待处理</button>
@@ -35,12 +35,14 @@
             <button id="import-existing" title="只读取已有链接用于去重，原文件不变">导入旧笔记，避免重复</button>
             <button id="import-json">导入浏览器素材</button>
             <hr>
+            <button id="expand-all">全部展开</button>
+            <button id="collapse-all">全部折叠</button>
             <label class="density-control" for="reading-density">排版<select id="reading-density"><option value="compact">紧凑</option><option value="comfortable">舒展</option></select></label>
             <div class="stats" aria-label="笔记统计"><span>已整理 <b id="stat-done">0</b></span><span>待整理 <b id="stat-pending">0</b></span><span>待补全文 <b id="stat-incomplete">0</b></span><span>原文档已有 <b id="stat-existing">0</b></span></div>
           </div></details>
         </div>
       </div>
-      <p class="reading-hint" id="reading-hint">标题打开原文；「⋯」编辑、查看正文或删除。</p>
+      <p class="reading-hint" id="reading-hint">点击标题展开；「⋯」分类、编辑或删除。<span id="visible-count"></span><button id="clear-filters" class="quiet hidden" type="button">清除筛选</button></p>
       <div id="notes-list" class="notes-list" aria-live="polite"></div>
       <div id="empty" class="empty"><span class="empty-mark">＋</span><h2>从下一个赞开始。</h2><p>连接浏览器后，展开一篇回答，再正常点赞。<br>正文、链接和阅读日期会出现在这里。</p><button class="primary" id="go-setup">连接浏览器</button></div>
       <input class="hidden" type="file" id="existing-file" accept=".md,.markdown,.txt,text/plain,text/markdown"><input class="hidden" type="file" id="json-file" accept=".json,application/json">
@@ -48,9 +50,9 @@
     <section id="view-setup" class="view hidden">
       <div class="section-heading"><p class="eyebrow">ONE-TIME SETUP</p><h2>让点赞和笔记连起来。</h2><p>先连接一次，以后正常阅读、正常点赞就可以。</p></div>
       <div class="setup-grid">
-        <article class="step"><span class="step-no">01</span><h3>启用脚本扩展</h3><p>Safari 使用 Userscripts；Chrome、Edge 或 Firefox 可以使用 Tampermonkey。</p><div class="actions"><a class="button" href="https://apps.apple.com/app/userscripts/id1463298887" target="_blank" rel="noopener noreferrer">Safari · Userscripts ↗</a><a href="https://www.tampermonkey.net/" target="_blank" rel="noopener noreferrer">其他浏览器 ↗</a></div><p class="fine">Safari：在「设置 → 扩展」中启用 Userscripts，并允许它在知乎网站上运行。</p></article>
-        <article class="step"><span class="step-no">02</span><h3>下载配对好的脚本</h3><p>这个脚本已配对到本机的笔记本。它只采集知乎正文，不包含你的 AI API Key。</p><button class="primary" id="download-script">下载 zhihu-notes.user.js</button><p class="fine">Safari：打开 Userscripts App，找到它设置的脚本文件夹，把下载的文件放进去。回到 Safari，打开扩展弹窗、启用脚本，再刷新知乎。<br>其他浏览器：在 Tampermonkey「新建脚本」中粘贴文件全文并保存。</p></article>
-        <article class="step"><span class="step-no">03</span><h3>展开回答，点一个赞</h3><p>知乎右下角会出现「知乎笔记」。展开正文后点赞，回到这里就能看到采集结果。</p><button id="setup-to-settings">设置 AI 自动整理 →</button><p class="fine">已经赞过的回答，不用取消再赞。在回答的独立页面使用脚本的手动采集按钮即可。评论的赞不会被采集。</p></article>
+        <article class="step"><span class="step-no">01</span><h3>启用脚本扩展</h3><p>Safari 使用 Userscripts；Chrome、Edge 或 Firefox 可以使用 Tampermonkey。</p><div class="actions"><a class="button" href="https://apps.apple.com/app/userscripts/id1463298887" target="_blank" rel="noopener noreferrer">Safari · Userscripts ↗</a><a href="https://www.tampermonkey.net/" target="_blank" rel="noopener noreferrer">其他浏览器 ↗</a></div><p class="fine">Safari：在「设置 → 扩展」中启用 Userscripts，允许访问知乎。扩展弹窗的总开关（Enable Injection）与「知乎笔记」脚本也要开启。</p></article>
+        <article class="step"><span class="step-no">02</span><h3>下载配对好的脚本</h3><p>这个脚本已配对到本机的笔记本。它只采集知乎正文，不包含你的 AI API Key。</p><button class="primary" id="download-script">下载 zhihu-notes.user.js</button><p class="fine">Safari：把文件放入 Userscripts App 设置的脚本文件夹，启用脚本后刷新知乎。<br>其他浏览器：在 Tampermonkey「新建脚本」中粘贴文件全文并保存。<br>更新本版后也要重新下载并替换脚本；替换前先在知乎导出待同步 JSON。</p></article>
+        <article class="step"><span class="step-no">03</span><h3>展开回答，点一个赞</h3><p>刷新知乎后，右下角应出现「知乎笔记」。看到按钮才表示脚本已加载。展开正文后点赞，回到这里查看采集结果。</p><button id="setup-to-settings">设置 AI 自动整理 →</button><p class="fine">正常使用无需每次点扩展图标。漏掉或已经赞过的回答，在独立页面使用手动采集即可；不需要取消再赞。评论的赞不会被采集。</p></article>
       </div>
       <aside class="callout"><h3>不用一直开着这个页面。</h3><p>启动窗口保持运行时，本地服务会继续工作。服务关闭时，新采集内容先留在浏览器脚本队列里；下次启动服务、打开知乎后再同步。请在清除扩展数据前导出未同步素材。</p></aside>
       <aside class="callout"><h3>这一版的采集范围</h3><p>用于桌面版知乎网页；手机知乎 App 的点赞不在监听范围内。遇到折叠、登录提示或付费截断时，条目会标记为「待补全文」。图片、视频不做识别，摘要只依据采集到的文字。网站改版后可能需要更新脚本。</p></aside>
@@ -67,7 +69,7 @@
         <div class="actions"><button type="submit" class="primary" id="save-settings">保存设置</button><button type="button" id="clear-key" class="quiet">清除已保存的 Key</button></div><p id="settings-message" class="form-message" role="status"></p>
       </form><aside><div class="panel sample"><p class="eyebrow">NOTE FORMAT</p><p class="sample-date">YYYY-MM-DD</p><p><strong>[自己提炼的小标题](原文链接)</strong>：几句记得住的话。保留观点背后的逻辑，有必要时再加例子。</p><blockquote>我的思考：留给你自己补充。</blockquote><hr><p class="fine">直接记录观点，保留原文的必要限定；不添加固定归属开头或编造个人感想。保存后可以继续修改摘要。</p></div><div class="callout"><h3>怎么调整口味？</h3><p>在「整理风格」里直接写，比如：不要“作者认为”；通常写 2–4 句；保留因果关系；不要结尾总结。也可以贴一条你改满意的笔记作例子。</p></div><div class="callout"><h3>暂时没有 API Key？</h3><p>采集照常工作。「导出正文给 ChatGPT」也会带上你保存的整理风格。</p></div></aside></div>
     </section>
-    <footer><span>知乎笔记 · v0.1.6</span><span>文字留在本机，灵感留给自己。</span></footer>
+    <footer><span>知乎笔记 · v0.1.7</span><span>文字留在本机，灵感留给自己。</span></footer>
   </main>
   <dialog id="edit-dialog"><form id="edit-form"><div class="dialog-head"><h2>把它写成你的笔记</h2><button type="button" id="close-dialog" class="icon-button" aria-label="关闭">×</button></div><label for="edit-title">提炼标题</label><input id="edit-title" required maxlength="200"><label for="edit-summary">笔记正文</label><textarea id="edit-summary" required rows="10"></textarea><label for="edit-thought">我的思考（选填）</label><textarea id="edit-thought" rows="3" placeholder="为什么这段话对我有启发？"></textarea><div class="actions end"><button type="button" id="cancel-edit">取消</button><button class="primary" type="submit">保存笔记</button></div></form></dialog>
   <dialog id="source-dialog" aria-labelledby="source-title"><div class="dialog-head"><h2 id="source-title">采集正文</h2><button type="button" id="close-source" class="icon-button" aria-label="关闭采集正文">×</button></div><p id="source-meta" class="source-meta"></p><div id="source-warnings" class="source-warnings"></div><div id="source-content" class="source-content"></div><div class="actions end"><a id="source-link" class="button" target="_blank" rel="noopener noreferrer">打开知乎原文 ↗</a><button id="source-done" type="button">关闭</button></div></dialog>

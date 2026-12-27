@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         知乎笔记助手
 // @namespace    zhihu-notes-local
-// @version      0.1.0
+// @version      0.1.7
 // @description  点赞后采集当前回答，保存在浏览器并同步到本机笔记本。
 // @match        https://www.zhihu.com/*
 // @match        https://zhuanlan.zhihu.com/*
@@ -44,7 +44,7 @@
       (!card.matches(ANSWERS) || node.closest(ANSWERS) === card));
   }
 
-  function identity(card, doc) {
+  function identity(card, doc, allowPageFallback = true) {
     const base = doc.location.href;
     if (!card.matches(ANSWERS)) {
       const current = canonical(base, base);
@@ -57,9 +57,6 @@
       .filter(item => item && item.key.startsWith('answer:'));
     if (found.length && found.every(item => item.key === found[0].key)) return found[0];
     if (found.length) throw new Error('回答链接不一致，请打开该回答的独立页面重新采集。');
-    const current = canonical(base, base);
-    const all = [...doc.querySelectorAll(ANSWERS)].filter(node => !node.parentElement?.closest(ANSWERS));
-    if (current?.key.startsWith('answer:') && all.length === 1 && all[0] === card) return current;
     let data;
     try { data = JSON.parse(card.getAttribute('data-zop') || '{}'); } catch (_) { data = {}; }
     const rawId = data.itemId || card.getAttribute('data-answer-id') || '';
@@ -69,6 +66,10 @@
     if (/^\d+$/.test(itemId) && question && (!data.type || data.type === 'answer')) {
       return canonical(`https://www.zhihu.com/question/${question[1]}/answer/${itemId}`, base);
     }
+    // Explicit identity must win over a stale detail-page URL after a rerender.
+    const current = canonical(base, base);
+    const all = [...doc.querySelectorAll(ANSWERS)].filter(node => !node.parentElement?.closest(ANSWERS));
+    if (allowPageFallback && !rawId && current?.key.startsWith('answer:') && all.length === 1 && all[0] === card) return current;
     throw new Error('未找到可靠的回答链接，请打开该回答的独立页面。');
   }
 
@@ -156,13 +157,23 @@
     return inner.length === 1 ? inner[0] : null;
   }
 
-  function likeTarget(event, doc) {
+  function positiveVote(button) {
+    if (!button || button.closest(COMMENTS) || button.matches('.VoteButton--down')) return false;
+    const label = (button.getAttribute('aria-label') || button.getAttribute('title') || '').trim();
+    if (/反对|不喜欢/.test(label)) return false;
+    return button.matches('.VoteButton--up') || /^(赞同|赞同回答|赞同文章|喜欢文章|已赞同|取消赞同|已喜欢)(?:\s+[\d.,万千亿kKmM+]+)?$/.test(label);
+  }
+
+  function voteButton(event, includeActive = false) {
     if (!event.isTrusted || !event.target?.closest) return null;
     const button = event.target.closest('button');
-    if (!button || button.closest(COMMENTS) || button.disabled || active(button)) return null;
-    const label = (button.getAttribute('aria-label') || button.getAttribute('title') || '').trim();
-    const positive = button.matches('.VoteButton--up') || /^(赞同|赞同回答|赞同文章|喜欢文章)(?:\s+[\d.,万千亿kKmM+]+)?$/.test(label);
-    if (!positive || button.matches('.VoteButton--down') || /反对|不喜欢|取消/.test(label)) return null;
+    if (!positiveVote(button) || button.disabled || (!includeActive && active(button))) return null;
+    return button;
+  }
+
+  function likeTarget(event, doc, includeActive = false) {
+    const button = voteButton(event, includeActive);
+    if (!button) return null;
     const card = button.closest(ANSWERS);
     if (card) return {button, card};
     const current = canonical(doc.location.href, doc.location.href);
@@ -184,23 +195,49 @@
     throw new Error('请打开某个回答或文章的独立页面，再点“采集当前篇”。问题列表中请直接点赞对应回答。');
   }
 
-  function stableActive(button, duration = 1000, timeout = 6000) {
+  function cardForIdentity(expected, original, doc) {
+    function same(card, allowPageFallback = false) {
+      if (!card?.isConnected) return false;
+      try { const item = identity(card, doc, allowPageFallback); return item.key === expected.key && item.url === expected.url; }
+      catch (_) { return false; }
+    }
+    // A surviving card may use the original unique detail-page identity. New
+    // cards must carry their own identity; do not infer one from list position.
+    if (same(original, doc.location.href === expected.page)) return original;
+    const cards = expected.key.startsWith('answer:') ? [...doc.querySelectorAll(ANSWERS)] : [articleContainer(doc)];
+    const matches = cards.filter(card => same(card));
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  function relocateLike(target, expected, doc) {
+    const card = cardForIdentity(expected, target.card, doc);
+    if (!card) return null;
+    if (target.button.isConnected && card.contains(target.button) && positiveVote(target.button) && visible(target.button)) {
+      return {card, button: target.button};
+    }
+    const buttons = ownNodes(card, 'button').filter(button => positiveVote(button) && visible(button));
+    return buttons.length === 1 ? {card, button: buttons[0]} : null;
+  }
+
+  function stableActive(target, expected, doc, {duration = 1000, timeout = 8000, cancelled = () => false} = {}) {
     return new Promise(resolve => {
       const start = Date.now();
-      let since = 0;
+      let since = null;
       const timer = setInterval(() => {
-        if (!button.isConnected || Date.now() - start >= timeout) { clearInterval(timer); resolve(false); return; }
-        if (active(button)) {
-          if (!since) since = Date.now();
-          if (Date.now() - since >= duration) { clearInterval(timer); resolve(true); }
-        } else since = 0;
+        if (cancelled()) { clearInterval(timer); resolve({ok: false, reason: 'cancelled'}); return; }
+        const current = relocateLike(target, expected, doc);
+        if (current && !current.button.disabled && active(current.button)) {
+          if (since === null) since = Date.now();
+          if (Date.now() - since >= duration) { clearInterval(timer); resolve({ok: true, ...current}); return; }
+        } else since = null;
+        if (Date.now() - start >= timeout) { clearInterval(timer); resolve({ok: false, reason: 'timeout'}); }
       }, 100);
     });
   }
 
   // Pure helpers are available only to the Node/CommonJS fixture harness.
   if (typeof module === 'object' && module && module.exports) {
-    module.exports = {canonical, identity, plainText, extract, active, likeTarget, manualTarget, stableActive, localDate};
+    module.exports = {canonical, identity, plainText, extract, active, voteButton, likeTarget, manualTarget, cardForIdentity, relocateLike, stableActive, localDate};
     return;
   }
 
@@ -209,28 +246,56 @@
   const gm = typeof GM !== 'undefined' ? GM : null;
   let enabled = true;
   let syncing = false;
+  let syncRequested = false;
+  let queueCount = 0, partialCount = 0;
+  let syncState = paired ? 'connecting' : 'unpaired', syncMessage = '', receiptLabel = '';
+  let lastReceipt = '';
+  let notice = {text: '', label: ''};
   const pending = new Map();
+  const votes = new Map();
   const host = document.createElement('div');
   host.id = 'zn-notes-assistant';
   host.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483647;font-size:14px;';
   const shadow = host.attachShadow({mode: 'closed'});
   shadow.innerHTML = `<style>
     :host{all:initial}*{box-sizing:border-box}button,input{font:inherit}button{cursor:pointer;border:1px solid #d8dce3;border-radius:9px;background:#fff;color:#233044;padding:8px 10px}button:hover{background:#edf4ff}button:disabled{opacity:.6;cursor:wait}
-    .wrap{font:13px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#223149}.toggle{display:block;margin-left:auto;color:white;background:#2769ca;border:none;box-shadow:0 3px 18px #0002}.toggle:hover{background:#1659ba}
+    .wrap{font:13px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#223149}.toggle{display:block;margin-left:auto;color:white;background:#2769ca;border:none;box-shadow:0 3px 18px #0002;max-width:calc(100vw - 36px)}.toggle:hover{background:#1659ba}.toggle[data-state="warning"]{background:#925b14}.toggle[data-state="error"]{background:#a43131}
     .panel{width:310px;max-width:calc(100vw - 36px);background:#fff;border:1px solid #dce2eb;border-radius:14px;padding:15px;margin-bottom:9px;box-shadow:0 7px 30px #0002}.panel[hidden]{display:none}.head{font-size:16px;font-weight:700;margin-bottom:8px}.actions{display:flex;gap:6px;flex-wrap:wrap;margin:11px 0}label{display:block}input{margin-right:6px}.note{font-size:12px;line-height:1.6;color:#52627a;white-space:pre-wrap;overflow-wrap:anywhere}.count{margin:7px 0;color:#52627a}a{color:#2769ca}
-    </style><div class="wrap"><section class="panel" hidden><div class="head">知乎笔记助手</div><label><input type="checkbox" checked>点赞后自动采集</label><div class="count">正在读取本地队列…</div><div class="actions"><button data-action="manual">采集当前篇</button><button data-action="sync">同步</button><button data-action="export">导出正文 JSON</button><button data-action="notebook">打开笔记本</button></div><div class="note" role="status" aria-live="polite"></div></section><button class="toggle" aria-expanded="false">知乎笔记</button></div>`;
+    </style><div class="wrap"><section class="panel" hidden><div class="head">知乎笔记助手 · 0.1.7</div><label><input type="checkbox" checked>点赞后自动采集</label><div class="count">正在读取本地队列…</div><div class="actions"><button data-action="manual">采集当前篇</button><button data-action="sync">同步</button><button data-action="export">导出正文 JSON</button><button data-action="notebook">打开笔记本</button><a data-action="original" hidden target="_blank" rel="noopener noreferrer">打开这篇回答 / 文章 ↗</a></div><div class="note" role="status" aria-live="polite"></div></section><button class="toggle" aria-expanded="false">知乎笔记 · 启动中</button></div>`;
   document.documentElement.appendChild(host);
   const panel = shadow.querySelector('.panel');
   const toggle = shadow.querySelector('.toggle');
   const checkbox = shadow.querySelector('input');
   const message = shadow.querySelector('.note');
   const count = shadow.querySelector('.count');
-  const say = text => { message.textContent = text; };
+  const originalLink = shadow.querySelector('[data-action="original"]');
+  function paintStatus() {
+    const labels = [];
+    if (!enabled) labels.push('已暂停');
+    if (notice.label) labels.push(notice.label);
+    if (queueCount) labels.push(`待同步 ${queueCount}`);
+    const connectionLabel = {unpaired: '未配对', connecting: '连接中', syncing: '同步中', offline: '未连接', auth: '需重新配对', error: '同步失败'}[syncState];
+    if (connectionLabel) labels.push(connectionLabel);
+    else if (partialCount) labels.push('待补全文');
+    else if (!notice.label && !queueCount) labels.push(receiptLabel || '已连接');
+    toggle.textContent = `知乎笔记 · ${[...new Set(labels)].join(' · ')}`;
+    toggle.setAttribute('data-state', ['auth', 'error'].includes(syncState) || /失败|待确认/.test(notice.label) ? 'error' : (queueCount || connectionLabel || !enabled || partialCount ? 'warning' : 'ok'));
+    message.textContent = [notice.text, syncMessage].filter(Boolean).join('\n\n');
+    toggle.title = message.textContent || '打开知乎笔记助手';
+  }
+  function say(text, {label = '', open = false, url = ''} = {}) {
+    notice = {text, label};
+    const link = url ? canonical(url, document.location.href) : null;
+    originalLink.hidden = !link;
+    if (link) originalLink.href = link.url; else originalLink.removeAttribute('href');
+    if (open) { panel.hidden = false; toggle.setAttribute('aria-expanded', 'true'); }
+    paintStatus();
+  }
+  function setSync(status, text) { syncState = status; syncMessage = text; paintStatus(); }
   toggle.addEventListener('click', () => { panel.hidden = !panel.hidden; toggle.setAttribute('aria-expanded', String(!panel.hidden)); refreshCount().catch(error => say(error.message)); });
 
   if (!gm?.getValue || !gm?.setValue || !gm?.listValues || !gm?.deleteValue) {
-    say('未获得脚本存储权限。请在 Userscripts 或 Tampermonkey 中安装并启用此脚本。');
-    panel.hidden = false;
+    say('未获得脚本存储权限。请在 Userscripts 或 Tampermonkey 中安装并启用此脚本。', {label: '启动失败', open: true});
     return;
   }
 
@@ -248,8 +313,9 @@
     const rows = await queueItems();
     const items = bestVersions(rows);
     const partial = items.filter(item => !item.complete).length;
+    queueCount = items.length; partialCount = partial;
     count.textContent = `本地待同步：${items.length} 篇${partial ? `（${partial} 篇待补全文）` : ''}`;
-    toggle.textContent = items.length ? `知乎笔记 · ${items.length}` : '知乎笔记';
+    paintStatus();
     return rows;
   }
 
@@ -282,21 +348,39 @@
   }
 
   function request(path, payload) {
-    if (!paired) return Promise.reject(new Error('尚未配对'));
-    if (!gm.xmlHttpRequest) return Promise.reject(new Error('脚本缺少网络请求权限'));
+    const failure = (code, text, status = 0) => Object.assign(new Error(text), {code, status});
+    if (!paired) return Promise.reject(failure('unpaired', '尚未配对'));
+    if (!gm.xmlHttpRequest) return Promise.reject(failure('permission', '脚本缺少网络请求权限'));
     // Resolve via callbacks as well, for managers with different Promise behavior.
     return new Promise((resolve, reject) => {
       let settled = false;
+      let call;
+      const finish = (error, result) => {
+        if (settled) return;
+        settled = true; clearTimeout(watchdog);
+        error ? reject(error) : resolve(result);
+      };
+      const watchdog = setTimeout(() => {
+        finish(failure('network', '连接本地工具超时'));
+        try { call?.abort?.(); } catch (_) { /* The unsent/uncertain item remains queued. */ }
+      }, 6500);
       const done = response => {
         if (settled) return;
-        settled = true;
-        if (response.status < 200 || response.status >= 300) { reject(new Error(`本地服务返回 ${response.status}`)); return; }
-        try { const result = JSON.parse(response.responseText); if (result.ok === false) throw new Error('本地服务未接受素材'); resolve(result); }
-        catch (_) { reject(new Error('本地服务返回内容不正确')); }
+        const status = response?.status || 0;
+        let result;
+        try { result = JSON.parse(response.responseText); } catch (_) { result = null; }
+        if (!status) { finish(failure('network', '未连接到本地工具')); return; }
+        if (status === 401 || status === 403) { finish(failure('auth', '配对或访问权限未通过', status)); return; }
+        if (status < 200 || status >= 300) {
+          const detail = typeof result?.error === 'string' ? `：${result.error.slice(0, 240)}` : '';
+          finish(failure('rejected', `本地服务未接受素材 (${status})${detail}`, status)); return;
+        }
+        if (!result || result.ok !== true) { finish(failure('invalid', '本地服务没有返回有效的保存确认')); return; }
+        finish(null, result);
       };
-      const fail = () => { if (!settled) { settled = true; reject(new Error('本地笔记本未连接')); } };
+      const fail = () => finish(failure('network', '本地笔记本未连接'));
       try {
-        const call = gm.xmlHttpRequest({method: payload ? 'POST' : 'GET', url: BRIDGE + path,
+        call = gm.xmlHttpRequest({method: payload ? 'POST' : 'GET', url: BRIDGE + path,
           headers: {'X-ZN-Token': TOKEN, ...(payload ? {'Content-Type': 'application/json'} : {})},
           ...(payload ? {data: JSON.stringify(payload)} : {}), timeout: 5000, responseType: 'text',
           onload: done, onerror: fail, ontimeout: fail, onabort: fail});
@@ -306,27 +390,54 @@
   }
 
   async function sync(announce = false) {
-    if (syncing) return;
+    if (syncing) { syncRequested = true; return; }
     if (!paired) {
-      if (announce) say('素材已保存在本浏览器。请从本地笔记本下载“配对脚本”并替换本脚本；也可先导出 JSON。');
+      setSync('unpaired', '尚未配对：请从本地笔记本下载配对脚本并覆盖安装，再刷新知乎。待同步素材保存在本浏览器，也可先导出 JSON。');
       return;
     }
     syncing = true;
-    let sent = 0;
+    let succeeded = false;
+    const receipts = new Map();
+    if (announce || queueCount || syncState === 'connecting') setSync('syncing', '正在连接本地工具并同步；收到保存确认前，素材会一直保留在本浏览器。');
     try {
       await request('/api/capture/status');
       for (const {key, item} of await queueItems()) {
         const result = await request('/api/capture', publicRecord(item));
-        if (!result.ok) throw new Error('本地服务未确认保存');
+        if (result.id !== canonical(item.url, item.url)?.key) throw Object.assign(new Error('本地服务确认的条目与素材不一致，已保留待同步副本。'), {code: 'invalid'});
         const latest = await gm.getValue(key);
         // The immutable key identifies exactly the acknowledged capture version.
         if (latest?._revision === item._revision) await gm.deleteValue(key);
-        sent++;
+        receipts.set(result.id, result);
       }
-      if (sent || announce) say(sent ? `已同步 ${sent} 篇到本地笔记本。可在笔记本中检查正文、生成或修改笔记。` : '已连接本地笔记本，当前没有待同步素材。');
-    } catch (_) {
-      if (announce || sent) say('本地笔记本未连接或尚未接受素材。待同步内容仍保存在本浏览器；启动本地工具后点“同步”。');
-    } finally { syncing = false; await refreshCount(); }
+      if (receipts.size) {
+        const rows = [...receipts.values()];
+        const incomplete = rows.filter(row => row.status === 'incomplete').length;
+        const existing = rows.filter(row => row.status === 'existing').length;
+        const duplicate = rows.filter(row => row.duplicate && row.status !== 'existing').length;
+        const messages = [`已同步 ${rows.length} 篇到本地笔记本。`];
+        if (incomplete) messages.push(`${incomplete} 篇待补全文：展开回答后点“采集当前篇”，再生成笔记。`);
+        if (existing) messages.push(`${existing} 篇旧文档已记录：笔记本会标为“原文档已有”，不会再次整理。`);
+        if (duplicate) messages.push(`${duplicate} 篇已存在：已对应到同一条笔记，不会新增重复条目。`);
+        if (rows.some(row => row.status === 'pending')) messages.push('完整正文可在笔记本的“待整理”中找到。');
+        if (rows.some(row => ['queued', 'summarizing'].includes(row.status))) messages.push('AI 整理已排队或正在进行。');
+        receiptLabel = incomplete ? '待补全文' : (existing || duplicate ? '已存在' : '已同步');
+        lastReceipt = messages.join('\n');
+        if (!/失败|待确认/.test(notice.label)) say('');
+      }
+      succeeded = true;
+      setSync('connected', lastReceipt || '已连接本地笔记本，当前没有待同步素材。');
+    } catch (error) {
+      const kept = '未确认保存的素材仍在本浏览器，恢复连接后可重试或导出 JSON。';
+      const prefix = receipts.size ? `本次已同步 ${receipts.size} 篇。\n` : '';
+      if (error.code === 'auth') setSync('auth', `${prefix}配对或权限检查未通过 (${error.status})。请从正在运行的本地笔记本重新下载配对脚本、覆盖安装，再刷新知乎。\n${kept}`);
+      else if (error.code === 'network') setSync('offline', `${prefix}本地工具未连接：可能尚未启动，或浏览器请求被拦截。请启动本地工具后点“同步”。\n${kept}`);
+      else setSync('error', `${prefix}${error.message}\n${kept}`);
+    } finally {
+      syncing = false;
+      await refreshCount();
+      const again = syncRequested; syncRequested = false;
+      if (again && succeeded) void sync(false).catch(error => say(error.message, {label: '同步失败'}));
+    }
   }
 
   function watchExpansion(card, initial) {
@@ -335,7 +446,11 @@
     const observer = new MutationObserver(() => {
       clearTimeout(timer);
       timer = setTimeout(async () => {
-        if (!card.isConnected) { observer.disconnect(); pending.delete(initial.url); return; }
+        if (!card.isConnected) {
+          observer.disconnect(); pending.delete(initial.url);
+          say('页面已重新加载这条回答，之前的内容仍已保存。请展开全文后点“采集当前篇”补全。', {label: '待补全文', url: initial.url});
+          return;
+        }
         try {
           const next = extract(card, document, initial.source);
           if (next.url !== initial.url) { observer.disconnect(); pending.delete(initial.url); return; }
@@ -347,7 +462,7 @@
             say('已补全展开后的正文，正在尝试同步。');
             await sync(true);
           }
-        } catch (_) { /* Keep the already saved partial record for manual review. */ }
+        } catch (_) { say('之前的内容仍已保存，但未能补全正文。请打开回答独立页面，展开后点“采集当前篇”。', {label: '待补全文', url: initial.url}); }
       }, 700);
     });
     observer.observe(card, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden', 'style']});
@@ -357,15 +472,16 @@
   async function capture(card, source) {
     const record = extract(card, document, source);
     await save(record);
-    say(record.complete ? '正文已保存在本浏览器，正在尝试同步。' : '已保存当前内容，但尚未确认全文。请展开回答，或打开独立页面后点“采集当前篇”。');
+    pending.get(record.url)?.disconnect(); pending.delete(record.url);
+    say(record.complete ? '正文已加入本地待同步队列。' : '已保存当前内容，但尚未确认全文。请展开回答，或打开独立页面后点“采集当前篇”。', {label: record.complete ? '' : '待补全文', url: record.complete ? '' : record.url});
     if (!record.complete) watchExpansion(card, record);
     await sync(record.complete);
   }
 
   shadow.querySelector('[data-action="manual"]').addEventListener('click', async () => {
-    try { await capture(manualTarget(document), 'manual'); } catch (error) { say(error.message); panel.hidden = false; }
+    try { await capture(manualTarget(document), 'manual'); } catch (error) { say(error.message, {label: '采集失败', open: true}); }
   });
-  shadow.querySelector('[data-action="sync"]').addEventListener('click', () => sync(true).catch(error => say(error.message)));
+  shadow.querySelector('[data-action="sync"]').addEventListener('click', () => sync(true).catch(error => say(error.message, {label: '同步失败'})));
   shadow.querySelector('[data-action="export"]').addEventListener('click', async () => {
     try {
       const items = bestVersions(await queueItems()).map(publicRecord);
@@ -385,18 +501,32 @@
   });
   checkbox.addEventListener('change', async () => {
     enabled = checkbox.checked;
-    await gm.setValue('zn:enabled', enabled);
+    paintStatus();
+    try { await gm.setValue('zn:enabled', enabled); } catch (error) { say(`开关设置未保存：${error.message}`, {label: '设置失败'}); return; }
     say(enabled ? '已开启：你在本浏览器点赞后会自动采集正文。' : '已暂停自动采集，手动采集仍可使用。');
   });
   document.addEventListener('click', async event => {
     if (!enabled) return;
-    const target = likeTarget(event, document);
-    if (!target) return;
-    if (await stableActive(target.button)) {
-      if (!enabled) return;
-      try { await capture(target.card, 'like'); }
-      catch (error) { say(error.message); panel.hidden = false; }
+    const target = likeTarget(event, document, true);
+    if (!target) {
+      if (voteButton(event)) say('检测到了赞同操作，但未能确定对应的回答。请打开该回答的独立页面，再点“采集当前篇”。', {label: '采集待确认', open: true});
+      return;
     }
+    let expected;
+    try { expected = {...identity(target.card, document), page: document.location.href}; }
+    catch (error) { if (!active(target.button)) say(error.message, {label: '采集待确认', open: true}); return; }
+    const previous = votes.get(expected.key);
+    if (previous) previous.cancelled = true;
+    if (active(target.button)) { votes.delete(expected.key); return; }
+    const ticket = {cancelled: false};
+    votes.set(expected.key, ticket);
+    try {
+      const result = await stableActive(target, expected, document, {cancelled: () => !enabled || ticket.cancelled});
+      if (!enabled || ticket.cancelled || votes.get(expected.key) !== ticket) return;
+      if (result.ok) await capture(result.card, 'like');
+      else if (result.reason !== 'cancelled') say('未能确认刚才的赞同，暂未自动采集。若知乎已显示“已赞同”，请展开全文后点“采集当前篇”；列表页请先打开这篇回答。', {label: '采集待确认', open: true, url: expected.url});
+    } catch (error) { say(error.message, {label: '采集失败', open: true, url: expected.url}); }
+    finally { if (votes.get(expected.key) === ticket) votes.delete(expected.key); }
   }, true);
 
   (async () => {
@@ -405,6 +535,6 @@
     await refreshCount();
     say(paired ? '正文先保存在本浏览器，再同步到你的本地笔记本。只采集你在此浏览器中的新点赞。' : '未配对模式：可采集与导出正文。自动同步需安装本地笔记本提供的配对脚本。');
     await sync(false);
-    setInterval(() => { refreshCount().then(() => sync(false)).catch(error => say(`读取本地队列失败：${error.message}`)); }, 30000);
-  })().catch(error => { say(`初始化失败：${error.message}`); panel.hidden = false; });
+    setInterval(() => { refreshCount().then(() => sync(false)).catch(error => say(`读取本地队列失败：${error.message}`, {label: '队列失败'})); }, 30000);
+  })().catch(error => { say(`初始化失败：${error.message}`, {label: '启动失败', open: true}); });
 })();
