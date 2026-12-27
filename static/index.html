@@ -8,30 +8,42 @@
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
-<body>
+<body data-density="compact">
   <header class="masthead">
-    <a class="brand" href="/" aria-label="知乎笔记首页"><span class="brand-mark">记</span><span>知乎笔记<small>每点赞一条，留下一条笔记。</small></span></a>
-    <div class="connection" id="connection" role="status"><span class="dot"></span><span id="connection-text">正在连接本地笔记本</span></div>
-  </header>
-  <main>
-    <div class="intro"><p class="eyebrow">YOUR READING, REMEMBERED</p><h1>读过，<span>也留下。</span></h1><p>把觉得有道理的回答，变成以后找得到的几句话。</p></div>
+    <a class="brand" href="/" aria-label="知乎笔记首页"><span class="brand-mark">记</span><span>知乎笔记</span></a>
     <nav class="tabs" aria-label="主导航">
-      <button class="tab active" data-tab="notes" aria-current="page">我的笔记 <span id="total-count">0</span></button>
+      <button class="tab active" data-tab="notes" aria-current="page">笔记 <span id="total-count">0</span></button>
       <button class="tab" data-tab="setup">连接浏览器</button>
       <button class="tab" data-tab="settings">AI 设置</button>
     </nav>
+    <div class="connection" id="connection" role="status"><span class="dot"></span><span id="connection-text">正在连接本地笔记本</span></div>
+  </header>
+  <main>
     <div class="notice hidden" id="auth-notice" role="alert">请先运行下载包里的启动文件，再使用启动窗口给出的网址打开笔记本。这个页面只连接你自己电脑上的服务。</div>
     <section id="view-notes" class="view">
-      <div class="stats" aria-label="笔记统计"><div><strong id="stat-done">0</strong><span>已整理</span></div><div><strong id="stat-pending">0</strong><span>待整理</span></div><div><strong id="stat-incomplete">0</strong><span>待补全文</span></div><div><strong id="stat-existing">0</strong><span>原文档已有</span></div></div>
-      <div class="notice subtle" id="ai-notice">尚未开启自动整理。正文会先保存；可以设置 AI，或导出正文发给 ChatGPT。</div>
+      <h1 class="sr-only">我的知乎笔记</h1>
       <div class="toolbar">
-        <div class="filters"><label class="sr-only" for="search">搜索笔记</label><input id="search" type="search" placeholder="找一个观点、标题或作者…"><label class="sr-only" for="filter">筛选状态</label><select id="filter"><option value="all">全部状态</option><option value="done">已整理</option><option value="pending">待整理</option><option value="incomplete">待补全文</option><option value="error">生成失败</option><option value="existing">原文档已有</option></select></div>
-        <button id="summarize-all" class="primary">整理待处理笔记</button>
+        <div class="filters"><label class="sr-only" for="search">搜索笔记</label><input id="search" type="search" placeholder="搜索笔记、观点、作者…"><label class="sr-only" for="filter">筛选状态</label><select id="filter"><option value="all">全部状态</option><option value="done">已整理</option><option value="pending">待整理</option><option value="incomplete">待补全文</option><option value="error">生成失败</option><option value="existing">原文档已有</option></select></div>
+        <button id="ai-notice" class="quiet auto-status" title="打开 AI 设置">自动整理：关</button>
+        <div class="toolbar-actions">
+          <button id="summarize-all" class="primary hidden">整理待处理</button>
+          <button id="export-md">导出 .md</button>
+          <details class="dropdown" id="library-menu"><summary aria-label="更多笔记操作">更多 <span aria-hidden="true">▾</span></summary><div class="menu-panel library-panel">
+            <button id="export-chat">导出正文给 ChatGPT</button>
+            <button id="export-json">导出素材 JSON</button>
+            <hr>
+            <button id="import-existing" title="只读取已有链接用于去重，原文件不变">导入旧笔记，避免重复</button>
+            <button id="import-json">导入浏览器素材</button>
+            <hr>
+            <label class="density-control" for="reading-density">排版<select id="reading-density"><option value="compact">紧凑</option><option value="comfortable">舒展</option></select></label>
+            <div class="stats" aria-label="笔记统计"><span>已整理 <b id="stat-done">0</b></span><span>待整理 <b id="stat-pending">0</b></span><span>待补全文 <b id="stat-incomplete">0</b></span><span>原文档已有 <b id="stat-existing">0</b></span></div>
+          </div></details>
+        </div>
       </div>
+      <p class="reading-hint" id="reading-hint">标题可打开原文；每条右侧的「⋯」可编辑笔记、查看采集正文。</p>
       <div id="notes-list" class="notes-list" aria-live="polite"></div>
       <div id="empty" class="empty"><span class="empty-mark">＋</span><h2>从下一个赞开始。</h2><p>连接浏览器后，展开一篇回答，再正常点赞。<br>正文、链接和阅读日期会出现在这里。</p><button class="primary" id="go-setup">连接浏览器</button></div>
-      <div class="export-bar"><div><strong>留在你自己的文档里</strong><p>导出保留日期、提炼标题和原文链接。</p></div><div class="actions"><button id="export-md">导出笔记 .md</button><button id="export-chat">导出正文给 ChatGPT</button><button id="export-json" class="quiet">导出素材 JSON</button></div></div>
-      <details class="import-tools"><summary>导入旧笔记或浏览器素材</summary><p>导入旧 Markdown 只用于识别已记录的链接；原文件不会被改动。浏览器暂时无法同步时，可以手动导入它导出的 JSON。</p><div class="actions"><button id="import-existing">导入旧笔记，避免重复</button><button id="import-json">导入浏览器素材</button></div><input class="hidden" type="file" id="existing-file" accept=".md,.markdown,.txt,text/plain,text/markdown"><input class="hidden" type="file" id="json-file" accept=".json,application/json"></details>
+      <input class="hidden" type="file" id="existing-file" accept=".md,.markdown,.txt,text/plain,text/markdown"><input class="hidden" type="file" id="json-file" accept=".json,application/json">
     </section>
     <section id="view-setup" class="view hidden">
       <div class="section-heading"><p class="eyebrow">ONE-TIME SETUP</p><h2>让点赞和笔记连起来。</h2><p>先连接一次，以后正常阅读、正常点赞就可以。</p></div>
@@ -55,9 +67,10 @@
         <div class="actions"><button type="submit" class="primary" id="save-settings">保存设置</button><button type="button" id="clear-key" class="quiet">清除已保存的 Key</button></div><p id="settings-message" class="form-message" role="status"></p>
       </form><aside><div class="panel sample"><p class="eyebrow">NOTE FORMAT</p><p class="sample-date">YYYY-MM-DD</p><p><strong>[自己提炼的小标题](原文链接)</strong>：几句记得住的话。保留观点背后的逻辑，有必要时再加例子。</p><blockquote>我的思考：留给你自己补充。</blockquote><hr><p class="fine">直接记录观点，保留原文的必要限定；不添加固定归属开头或编造个人感想。保存后可以继续修改摘要。</p></div><div class="callout"><h3>怎么调整口味？</h3><p>在「整理风格」里直接写，比如：不要“作者认为”；通常写 2–4 句；保留因果关系；不要结尾总结。也可以贴一条你改满意的笔记作例子。</p></div><div class="callout"><h3>暂时没有 API Key？</h3><p>采集照常工作。「导出正文给 ChatGPT」也会带上你保存的整理风格。</p></div></aside></div>
     </section>
-    <footer><span>知乎笔记 · v0.1.1</span><span>文字留在本机，灵感留给自己。</span></footer>
+    <footer><span>知乎笔记 · v0.1.2</span><span>文字留在本机，灵感留给自己。</span></footer>
   </main>
   <dialog id="edit-dialog"><form id="edit-form"><div class="dialog-head"><h2>把它写成你的笔记</h2><button type="button" id="close-dialog" class="icon-button" aria-label="关闭">×</button></div><label for="edit-title">提炼标题</label><input id="edit-title" required maxlength="200"><label for="edit-summary">笔记正文</label><textarea id="edit-summary" required rows="10"></textarea><label for="edit-thought">我的思考（选填）</label><textarea id="edit-thought" rows="3" placeholder="为什么这段话对我有启发？"></textarea><div class="actions end"><button type="button" id="cancel-edit">取消</button><button class="primary" type="submit">保存笔记</button></div></form></dialog>
+  <dialog id="source-dialog" aria-labelledby="source-title"><div class="dialog-head"><h2 id="source-title">采集正文</h2><button type="button" id="close-source" class="icon-button" aria-label="关闭采集正文">×</button></div><p id="source-meta" class="source-meta"></p><div id="source-warnings" class="source-warnings"></div><div id="source-content" class="source-content"></div><div class="actions end"><a id="source-link" class="button" target="_blank" rel="noopener noreferrer">打开知乎原文 ↗</a><button id="source-done" type="button">关闭</button></div></dialog>
   <div id="toast" class="toast hidden" role="status"></div>
 </body>
 </html>
