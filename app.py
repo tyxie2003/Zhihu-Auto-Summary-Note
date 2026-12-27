@@ -27,8 +27,78 @@ ROOT = Path(__file__).resolve().parent
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 MAX_SOURCE_CHARS = 2_000_000
 MAX_SUMMARY_INPUT = 60_000
-VERSION = "0.1.6"
+VERSION = "0.1.7"
 DEFAULT_MODEL = "gpt-6.1-terra"
+CATEGORIES = ("学习科研", "职场工作", "心理成长", "人际关系", "生活健康", "财经", "科技", "社会人文", "其他")
+
+# Distinctive terms score 2; broad contextual terms score 1. Each term counts
+# at most once per field. This is a conservative local hint, not an AI judgment.
+_CATEGORY_KEYWORDS = {
+    "学习科研": (
+        "科研 学术 论文 文献 博士 硕士 考研 考博 高考 期刊 投稿 实验 课题 学习方法 记忆法 数学 物理 化学 量子 宇宙学 暗物质 中微子 热力学 相对论 微积分 线性代数 考试 arxiv phd thesis physics cosmology",
+        "学习 读书 笔记 课程 大学 教育 研究 阅读 公式 知识 推导 research paper",
+    ),
+    "职场工作": (
+        "职场 求职 招聘 面试 简历 晋升 升职 离职 跳槽 裁员 加班 薪资 工资 绩效 同事 领导 带团队 创业 商业模式 老板 工作汇报",
+        "工作 公司 团队 管理 项目 职业 业务 员工 打工 汇报",
+    ),
+    "心理成长": (
+        "心理 情绪 焦虑 内耗 自卑 自信 拖延 自律 心态 完美主义 认知偏差 自我认知 成就感 幸福感 抑郁",
+        "成长 压力 习惯 动力 目标 反思 自我 注意力 勇气",
+    ),
+    "人际关系": (
+        "人际 友谊 朋友 友情 恋爱 婚姻 伴侣 夫妻 相亲 择偶 分手 亲密关系 婆媳 亲子 育儿 父母 子女 恋人 爱情 社交 交友 约会 结婚",
+        "家庭 相处 信任 沟通 边界 亲密 尊重",
+    ),
+    "生活健康": (
+        "睡眠 失眠 健身 运动 营养 饮食 减肥 疾病 症状 治疗 疫苗 药物 皮肤 痘坑 癌症 糖尿病 血压 医疗 手术 体检 医院 食谱 烹饪 旅行 旅游 租房 装修 养生 疼痛",
+        "生活 健康 身体 锻炼 休息 睡觉 做饭 食物 卫生",
+    ),
+    "财经": (
+        "财经 理财 投资 股票 债券 基金 利息 利率 贷款 税收 税率 税负 纳税 房价 房贷 通胀 货币 银行 保险 养老金 金融 经济 资产 债务 白条 国债 股市 房产税 abs",
+        "消费 收入 支出 预算 价格 市场 资本 买房 储蓄",
+    ),
+    "科技": (
+        "科技 人工智能 大模型 机器学习 深度学习 神经网络 算法 编程 软件 硬件 芯片 计算机 互联网 开源 数据库 操作系统 手机 机器人 半导体 数据结构 python javascript github chatgpt deepseek openai transformer llm ai iphone api",
+        "技术 代码 程序 程序员 电脑 模型 数据 开发 网络 系统",
+    ),
+    "社会人文": (
+        "历史 政治 哲学 文学 文化 社会 宗教 民族 阶级 法律 战争 民主 殖民 移民 制度 革命 艺术 音乐 电影 喜剧 戏剧",
+        "国家 政府 传统 价值观 文明 人文 公众 道德 政策 权力 媒体 自由 阶层",
+    ),
+}
+
+
+def classify_category(title="", summary_title="", summary="", text=""):
+    """Suggest one local category; keep weak or conflicting evidence in 其他."""
+    def normalize(value, limit):
+        # Bound classification work only; source text in storage/export is untouched.
+        return re.sub(r"https?://\S+", "", value[:limit].casefold())
+
+    def contains(value, keyword):
+        if keyword.isascii():
+            return re.search(r"(?<![a-z0-9_])" + re.escape(keyword) + r"(?![a-z0-9_])", value) is not None
+        return keyword in value
+
+    def score(value, groups):
+        return sum(weight for keywords, weight in zip(groups, (2, 1))
+                   for keyword in keywords.split() if contains(value, keyword))
+
+    fields = ((normalize(title, 2000), 3), (normalize(summary_title, 200), 4), (normalize(summary, 20_000), 2))
+    source = normalize(text, 24_000)
+    primary = {category: sum(min(score(value, groups), 6) * weight for value, weight in fields)
+               for category, groups in _CATEGORY_KEYWORDS.items()}
+    source_scores = {category: min(score(source, groups), 8) for category, groups in _CATEGORY_KEYWORDS.items()}
+    if any(primary.values()):
+        # Long source text cannot outweigh a clearly focused title or summary.
+        scores = {category: value + min(source_scores[category], 2) for category, value in primary.items()}
+    else:
+        scores = source_scores
+    ranked = sorted(scores, key=scores.get, reverse=True)
+    first, second = scores[ranked[0]], scores[ranked[1]]
+    if first < 4 or (second and (first - second < 3 or first < 1.6 * second)):
+        return "其他"
+    return ranked[0]
 
 DEFAULT_STYLE_RULES = """按我的 streamline-my-style 风格整理成方便回看的中文笔记：
 1. 自拟简短标题，直接揭示核心观点。直接记观点，不加“作者认为”“本文指出”“这篇回答告诉我们”等固定开头。
@@ -306,10 +376,12 @@ class App:
                 complete INTEGER NOT NULL DEFAULT 0, warnings TEXT NOT NULL DEFAULT '[]',
                 captured_at TEXT NOT NULL, captured_date TEXT NOT NULL, source TEXT NOT NULL DEFAULT '',
                 status TEXT NOT NULL, summary_title TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '',
-                thought TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 0
+                thought TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 0,
+                category TEXT NOT NULL DEFAULT '其他', category_manual INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS existing (id TEXT PRIMARY KEY, url TEXT NOT NULL);
         """)
+        self._migrate_categories()
         # A crash may have happened after an API accepted a request. Never auto-retry it.
         self.db.execute("UPDATE notes SET status='error', error=? WHERE status IN ('queued','summarizing')", ("上次程序在生成期间退出。为避免重复扣费，请检查后手动重试。",))
         self.db.commit()
@@ -318,6 +390,31 @@ class App:
         if start_worker:
             self.worker = threading.Thread(target=self._work, name="zhihu-notes-summarizer", daemon=True)
             self.worker.start()
+
+    def _migrate_categories(self):
+        # ALTERs and backfill share a transaction; no source text or summaries move.
+        with self.db:
+            self.db.execute("BEGIN")
+            columns = {row["name"] for row in self.db.execute("PRAGMA table_info(notes)")}
+            if "category" not in columns:
+                self.db.execute("ALTER TABLE notes ADD COLUMN category TEXT NOT NULL DEFAULT '其他'")
+            if "category_manual" not in columns:
+                self.db.execute("ALTER TABLE notes ADD COLUMN category_manual INTEGER NOT NULL DEFAULT 0")
+            rows = self.db.execute("SELECT id,title,summary_title,summary,text,category,category_manual FROM notes").fetchall()
+            for row in rows:
+                if row["category_manual"] and row["category"] in CATEGORIES:
+                    continue
+                category = classify_category(row["title"], row["summary_title"], row["summary"], row["text"])
+                if row["category"] != category or row["category_manual"]:
+                    self.db.execute("UPDATE notes SET category=?,category_manual=0 WHERE id=?", (category, row["id"]))
+
+    def _refresh_category(self, identity):
+        # Call within the caller's transaction and lock; always check current override.
+        row = self.db.execute("SELECT title,summary_title,summary,text,category,category_manual FROM notes WHERE id=?", (identity,)).fetchone()
+        if row is not None and not row["category_manual"]:
+            category = classify_category(row["title"], row["summary_title"], row["summary"], row["text"])
+            if row["category"] != category:
+                self.db.execute("UPDATE notes SET category=? WHERE id=?", (category, identity))
 
     def _save_settings(self):
         data = dict(self.settings, dashboard_token=self.dashboard_token, capture_token=self.capture_token)
@@ -335,6 +432,7 @@ class App:
     def _row(row):
         result = dict(row)
         result["complete"] = bool(result["complete"])
+        result["category_manual"] = bool(result["category_manual"])
         result["warnings"] = json.loads(result["warnings"])
         result.pop("revision", None)
         return result
@@ -347,7 +445,7 @@ class App:
             for note in notes:
                 stats[note["status"]] = stats.get(note["status"], 0) + 1
             stats["pending"] += stats["queued"] + stats["summarizing"]
-            return {"settings": self.public_settings(), "notes": notes, "stats": stats, "version": VERSION}
+            return {"settings": self.public_settings(), "notes": notes, "stats": stats, "categories": list(CATEGORIES), "version": VERSION}
 
     def capture(self, item):
         data = normalize_capture(item)
@@ -379,6 +477,7 @@ class App:
                     self.db.execute("UPDATE notes SET text=?,complete=?,warnings=?,status=?,error='',revision=revision+1 WHERE id=?", (
                         data["text"], int(data["complete"]), json.dumps(data["warnings"], ensure_ascii=False), status, data["id"],
                     ))
+            self._refresh_category(data["id"])
             self.db.commit()
             row = self.db.execute("SELECT * FROM notes WHERE id=?", (data["id"],)).fetchone()
             if self.settings["auto_summarize"] and self.configured() and (old is None or upgraded):
@@ -476,9 +575,26 @@ class App:
             # Also cancels a queued/in-flight result; the worker will not overwrite a manual edit.
             status = "existing" if row["status"] == "existing" else ("done" if summary else ("pending" if row["complete"] else "incomplete"))
             self.db.execute("UPDATE notes SET summary_title=?,summary=?,thought=?,status=?,error='',revision=revision+1 WHERE id=?", (title, summary, thought, status, identity))
+            self._refresh_category(identity)
             self.db.commit()
             self._write_markdown()
             return {"ok": True, "status": status}
+
+    def set_category(self, identity, category):
+        if not isinstance(identity, str) or len(identity) > 100 or not re.fullmatch(r"(?:answer|article):[0-9]+", identity):
+            raise UserError("请选择一条有效的知乎笔记。")
+        if not isinstance(category, str) or (category != "" and category not in CATEGORIES):
+            raise UserError("请选择列表中的分类，或使用空字符串恢复自动分类。")
+        with self.lock:
+            row = self.db.execute("SELECT * FROM notes WHERE id=?", (identity,)).fetchone()
+            if row is None:
+                raise UserError("没有找到这篇笔记。")
+            manual = category != ""
+            if not manual:
+                category = classify_category(row["title"], row["summary_title"], row["summary"], row["text"])
+            self.db.execute("UPDATE notes SET category=?,category_manual=? WHERE id=?", (category, int(manual), identity))
+            self.db.commit()
+            return {"ok": True, "id": identity, "category": category, "category_manual": manual, "state": self.state()}
 
     def delete_note(self, identity):
         if not isinstance(identity, str) or len(identity) > 100 or not re.fullmatch(r"(?:answer|article):[0-9]+", identity):
@@ -615,6 +731,7 @@ class App:
                 self.db.execute("UPDATE notes SET status='error',error=? WHERE id=?", (error, identity))
             else:
                 self.db.execute("UPDATE notes SET status='done',summary_title=?,summary=?,error='' WHERE id=?", (title, summary, identity))
+                self._refresh_category(identity)
             self.db.commit()
             self._write_markdown()
 
@@ -779,6 +896,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = app.save_note(body)
             elif path == "/api/note/delete":
                 result = app.delete_note(body.get("id"))
+            elif path == "/api/note/category":
+                result = app.set_category(body.get("id"), body.get("category"))
             elif path == "/api/existing":
                 result = app.add_existing(body.get("markdown"))
             elif path == "/api/import":
