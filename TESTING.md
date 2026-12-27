@@ -1,10 +1,11 @@
-# v0.1.0 验证记录
+# v0.1.1 验证记录
 
 验证日期：2026-12-26。
 
 ## 本轮实际通过
 
-- Python 后端及独立审查：25 项测试通过。
+- Python 后端及独立审查：31 项测试通过，其中新增 6 项风格设置测试。
+- 新增验证：自定义规则保存及重启恢复、旧设置自动迁移、空白规则拒绝、API 与 ChatGPT 导出使用相同规则、修改风格不重写旧笔记且不额外排队。
 - 采集脚本核心测试：URL 规范化、19 位 ID 字符串保留、不安全数值 ID 拒绝、真实点击与取消点赞筛选通过。
 - Python 编译、前端和用户脚本 JavaScript 语法、Mac 启动脚本语法通过。
 - HTML 控件 ID 与前端绑定、用户脚本配对占位符检查通过。
@@ -14,7 +15,7 @@
 复现命令：
 
 ```bash
-python3 -m unittest discover -s tests -p '*backend.py' -v
+python3 -m unittest discover -s tests -p '*.py' -v
 node tests/test_capture.cjs --core-only
 ```
 

@@ -34,6 +34,7 @@
   function refreshSettings() {
     const s=state.settings;
     $('base-url').value=s.base_url||'https://api.openai.com/v1'; $('model').value=s.model||'';
+    $('style-rules').value=s.style_rules||s.default_style_rules||'';
     $('remember-key').checked=!!s.remember_key; $('auto-summarize').checked=!!s.auto_summarize;
     $('key-state').textContent=s.has_api_key?'已设置':'尚未设置';
     $('api-key').placeholder=s.has_api_key?'留空保留现有 Key':'只在你自己的电脑上填写';
@@ -110,8 +111,11 @@
   $('export-json').addEventListener('click',()=>download('/api/export?format=json','zhihu-sources.json'));
   $('settings-form').addEventListener('submit',async event=>{
     event.preventDefault();$('save-settings').disabled=true;$('settings-message').textContent='正在保存…';
-    try{const result=await api('/api/settings',{base_url:$('base-url').value.trim(),model:$('model').value.trim(),api_key:$('api-key').value.trim(),remember_key:$('remember-key').checked,auto_summarize:$('auto-summarize').checked});$('api-key').value='';state.settings=result.settings;refreshSettings();await refresh();$('settings-message').textContent='设置已保存。';toast('设置已保存。');}catch(error){$('settings-message').textContent=error.message;}finally{$('save-settings').disabled=false;}
+    try{const result=await api('/api/settings',{base_url:$('base-url').value.trim(),model:$('model').value.trim(),api_key:$('api-key').value.trim(),style_rules:$('style-rules').value.trim(),remember_key:$('remember-key').checked,auto_summarize:$('auto-summarize').checked});$('api-key').value='';state.settings=result.settings;refreshSettings();await refresh();$('settings-message').textContent='设置和整理风格已保存。';toast('设置和整理风格已保存。');}catch(error){$('settings-message').textContent=error.message;}finally{$('save-settings').disabled=false;}
   });
+  $('reset-style').addEventListener('click',()=>{if(!state.settings.default_style_rules){toast('请先连接本地笔记本。');return;}$('style-rules').value=state.settings.default_style_rules;toast('已填入 streamline 默认规则，点击“保存设置”生效。');});
+  $('import-style').addEventListener('click',()=>$('style-file').click());
+  $('style-file').addEventListener('change',async event=>{const file=event.target.files[0];if(!file)return;try{if(file.size>120000)throw new Error('风格文件过大，请只保留需要的整理规则。');let text=(await file.text()).replace(/^\uFEFF/,'');text=text.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/,'').trim();if(!text)throw new Error('文件里没有找到风格规则。');if(text.length>20000)throw new Error('整理风格最多 20000 字符，请删掉无关内容。');$('style-rules').value=text;toast('已导入规则，请检查并点击“保存设置”。');}catch(error){toast(error.message);}finally{event.target.value='';}});
   $('clear-key').addEventListener('click',async()=>{try{const result=await api('/api/settings',{clear_key:true,auto_summarize:false});$('api-key').value='';state.settings=result.settings;refreshSettings();await refresh();toast('已清除保存的 Key，并关闭自动整理。');}catch(error){toast(error.message);}});
   for(const id of ['close-dialog','cancel-edit'])$(id).addEventListener('click',()=>$('edit-dialog').close());
   $('edit-form').addEventListener('submit',async event=>{event.preventDefault();try{await api('/api/note',{id:editingId,summary_title:$('edit-title').value.trim(),summary:$('edit-summary').value.trim(),thought:$('edit-thought').value.trim()});$('edit-dialog').close();await refresh();toast('笔记已保存。');}catch(error){toast(error.message);}});
