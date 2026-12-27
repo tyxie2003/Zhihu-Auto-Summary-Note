@@ -66,7 +66,7 @@ main{width:min(1432px,calc(100% - 48px));margin:0 auto}
 .note-copy{margin:0;font-size:14px;line-height:1.55;overflow-wrap:anywhere}
 .note-title{display:inline;font-size:16px;font-weight:600;text-decoration:none;line-height:inherit}
 .note-title:hover{text-decoration:underline}
-.note-body{display:block;margin-top:2px;white-space:pre-wrap;overflow-wrap:anywhere}
+.note-body{display:block;margin-top:1.55em;white-space:pre-wrap;overflow-wrap:anywhere}
 .note-body.pending{color:var(--muted);font-size:13px}
 .badge{display:inline-block;vertical-align:baseline;margin-left:6px;padding:0 4px;border-radius:3px;background:#e9eee3;color:#53684b;font-size:10px;line-height:1.6;white-space:nowrap}
 .badge.error,.badge.incomplete{background:#f8ead7;color:var(--amber)}
@@ -153,6 +153,7 @@ dialog .actions{margin-top:18px}
 [data-density="comfortable"] .note{padding-top:12px;padding-bottom:12px}
 [data-density="comfortable"] .note-copy{font-size:15px;line-height:1.8}
 [data-density="comfortable"] .note-title{font-size:17px}
+[data-density="comfortable"] .note-body{margin-top:1.8em}
 [data-density="comfortable"] .note-thought{font-size:13px;line-height:1.7;margin-top:7px}
 [data-density="comfortable"] .note-tools{top:10px}
 .hidden{display:none!important}
