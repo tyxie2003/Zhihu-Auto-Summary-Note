@@ -1,6 +1,20 @@
+# Local notes, settings, credentials, and databases
 data/
+.env*
+*.sqlite*
+*.db
+*.db-*
+
+# Downloaded, paired browser scripts; keep the source template
+*.user.js
+!/browser/zhihu-notes.user.js
+
+# Python and macOS generated files
 __pycache__/
 *.pyc
 .DS_Store
 .venv/
+
+# Release and repository exports
 *.zip
+*.bundle
