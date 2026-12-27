@@ -2,6 +2,8 @@
 
 **在知乎网页上正常点赞，自动保存正文，再按你的风格整理成 Markdown 笔记。**
 
+项目仓库：[tyxie2003/Zhihu-Auto-Summary-Note](https://github.com/tyxie2003/Zhihu-Auto-Summary-Note)。
+
 这一版先做「第三种：点赞即记录」。浏览器脚本负责保存你正在读的回答，本地程序负责生成摘要、编辑和导出。接口支持 OpenAI Chat Completions 格式的模型服务，模型由你配置。
 
 ## 紧凑阅读界面
@@ -48,19 +50,26 @@
 
 ## Mac 上怎么开始
 
-### 1. 解压并启动
+### 1. 获取代码并启动
 
-把整个 `ZhihuNotes` 文件夹放在一个固定位置，例如「文稿」。需要 Python 3.9 或更新版本；程序只用 Python 标准库，**不需要 pip 安装依赖**。
+需要 Python 3.9 或更新版本；程序只用 Python 标准库，**不需要 pip 安装依赖**。在终端执行：
 
-双击 `Start.command`。程序会打开本地笔记本，网址是 `http://127.0.0.1:8765`。首次启动打开的网址会带有本机访问令牌，页面读取后会把它从地址栏移除。
+```bash
+git clone --branch main https://github.com/tyxie2003/Zhihu-Auto-Summary-Note.git ~/Documents/ZhihuNotes-git
+cd ~/Documents/ZhihuNotes-git
+```
 
-如果双击没有运行，打开终端，在文件夹中执行：
+如果已经有本地 Git 仓库，按 [GIT_WORKFLOW.md](GIT_WORKFLOW.md) 接入和更新即可。从旧 ZIP 迁移时，先停止旧程序，再把原来的整个 `data/` 复制到新目录。目标文件夹已存在时，选择新的目录名；也可以从仓库页面选择 **Code → Download ZIP**，解压到固定位置后启动。
+
+完成旧笔记迁移后（首次使用可直接启动），在项目目录执行：
 
 ```bash
 python3 app.py
 ```
 
-也可以先在终端输入 `cd `（后面留空格），把解压后的文件夹拖进终端，再按回车，然后运行上面的命令。如果尚未安装 Python，可使用 [Python 官方 Mac 下载页](https://www.python.org/downloads/macos/)。
+也可以双击项目目录中的 `Start.command`。程序会打开本地笔记本，网址是 `http://127.0.0.1:8765`。首次启动打开的网址会带有本机访问令牌，页面读取后会把它从地址栏移除。
+
+如果双击没有运行，可以先在终端输入 `cd `（后面留空格），把项目文件夹拖进终端，再按回车，然后运行上面的命令。如果尚未安装 Python，可使用 [Python 官方 Mac 下载页](https://www.python.org/downloads/macos/)。
 
 保持启动程序的终端窗口运行。关闭网页不影响后台生成；在终端按 `Control-C` 可以关闭服务。
 

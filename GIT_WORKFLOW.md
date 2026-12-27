@@ -2,20 +2,20 @@
 
 Git 记录代码变化，GitHub 保存双方共享的仓库。接好仓库写入权限后，我们按这个流程协作：你提出修改 → 我在分支上修改并提交 PR → 你查看变化、合并 → 你的 Mac 拉取更新。
 
-现在已准备好本地仓库，尚未创建或连接远端 GitHub 仓库，也没有上传任何代码到 GitHub。
+项目仓库：[tyxie2003/Zhihu-Auto-Summary-Note](https://github.com/tyxie2003/Zhihu-Auto-Summary-Note)。使用公开仓库也可以协作；提交分支和 PR 需要相应的写入权限。
 
 ## 一次迁移
 
-### 1. 从完整仓库文件建立本地副本
+### 1. 从 GitHub 获取代码
 
-下载 `ZhihuNotes.git.bundle` 到 Mac 的「下载」文件夹，在终端执行：
+在 Mac 终端执行：
 
 ```bash
-git clone --branch main ~/Downloads/ZhihuNotes.git.bundle ~/Documents/ZhihuNotes-git
+git clone --branch main https://github.com/tyxie2003/Zhihu-Auto-Summary-Note.git ~/Documents/ZhihuNotes-git
 cd ~/Documents/ZhihuNotes-git
 ```
 
-如果目标文件夹已存在，换一个新的目录名。bundle 包含源码、提交历史和标签，Git 可直接克隆；本次文件不依赖任何旧仓库。若 Mac 提示安装命令行开发工具，按系统提示完成后重新运行命令。[Git 官方说明](https://git-scm.com/docs/git-bundle)
+如果目标文件夹已存在，换一个新的目录名，并相应调整后续命令。已经从 `ZhihuNotes.git.bundle` 建好本地仓库的用户不用再克隆，按第 3 步把现有仓库接到 GitHub。若 Mac 提示安装命令行开发工具，按系统提示完成后重新运行命令。
 
 ### 2. 搬入原来的笔记
 
@@ -23,21 +23,19 @@ cd ~/Documents/ZhihuNotes-git
 
 `data/` 包括笔记数据库、设置和浏览器配对信息；如果选择过保存 API Key，Key 也在这里。本次迁移保留整个目录并使用原端口，就可以沿用采集脚本。确认笔记和采集正常前，保留旧目录。
 
-### 3. 接到 GitHub
+### 3. 已从 bundle 克隆的用户：更换远端地址
 
-在 GitHub 创建空的 **Private** 仓库，例如 `zhihu-notes`；不要初始化 README、许可证或 `.gitignore`。把仓库链接发到聊天里，便于连接到正确项目。[GitHub 官方迁移说明](https://docs.github.com/en/migrations/importing-source-code/using-the-command-line-to-import-source-code/adding-locally-hosted-code-to-github)
-
-如果你在自己的 Mac 上完成首次上传，在项目目录执行下面的命令。先把 `YOUR-ACCOUNT` 和 `YOUR-REPOSITORY` 换成实际账号与仓库名：
+第 1 步直接从 GitHub 克隆的用户可以跳过本节。从 bundle 克隆的用户，在现有项目目录执行：
 
 ```bash
-git remote set-url origin https://github.com/YOUR-ACCOUNT/YOUR-REPOSITORY.git
-git push -u origin main
-git push origin --tags
+git remote set-url origin https://github.com/tyxie2003/Zhihu-Auto-Summary-Note.git
+git fetch origin
+git branch --set-upstream-to=origin/main main
 ```
 
-从 bundle 克隆后已经有 `origin`，所以这里使用 `set-url`。首次推送需要在 Mac 上完成 GitHub 认证；按所用 Git 客户端的登录流程操作。远端如果已有提交，先比较历史，再决定如何合并，不要强行覆盖。
+从 bundle 克隆后已经有 `origin`，所以这里使用 `set-url`。GitHub 已包含导入的版本历史，无需再次初始化或首次推送；配置好后按下节拉取更新。[Git bundle 官方说明](https://git-scm.com/docs/git-bundle)
 
-你电脑上的登录不会自动授予聊天工作环境写权限。要由我直接提交分支和 PR，还需要当前工作环境具有该仓库的写入权限；只有链接或只读权限不够。当前还没有这项连接。
+你电脑上的登录不会自动授予聊天工作环境写权限。要由我直接提交分支和 PR，还需要当前工作环境具有该仓库的写入权限；只有链接或只读权限不够。
 
 ## 以后怎样更新
 
