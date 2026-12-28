@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parent
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 MAX_SOURCE_CHARS = 2_000_000
 MAX_SUMMARY_INPUT = 60_000
-VERSION = "0.1.8"
+VERSION = "0.1.9"
 DEFAULT_MODEL = "gpt-6.1-terra"
 CATEGORIES = ("学习科研", "职场工作", "心理成长", "人际关系", "生活健康", "财经", "科技", "社会人文", "其他")
 

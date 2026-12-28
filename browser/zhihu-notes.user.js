@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         知乎笔记助手
 // @namespace    zhihu-notes-local
-// @version      0.1.8
+// @version      0.1.9
 // @description  点赞后采集当前回答，保存在浏览器并同步到本机笔记本。
 // @match        https://www.zhihu.com/*
 // @match        https://zhuanlan.zhihu.com/*
@@ -220,7 +220,7 @@
     if (!button || button.closest(COMMENTS) || button.matches('.VoteButton--down')) return false;
     const label = (button.getAttribute('aria-label') || button.getAttribute('title') || '').trim();
     if (/反对|不喜欢/.test(label)) return false;
-    return button.matches('.VoteButton--up') || /^(赞同|赞同回答|赞同文章|喜欢文章|已赞同|取消赞同|已喜欢)(?:\s+[\d.,万千亿kKmM+]+)?$/.test(label);
+    return button.matches('.VoteButton--up') || /^(?:赞同|赞同回答|赞同文章|喜欢文章|已赞同|取消赞同|已喜欢)(?:\s+\d[\d.,]*(?:\s*[万千亿kKmM])?\s*\+?)?$/.test(label);
   }
 
   function voteButton(event, includeActive = false) {
@@ -330,7 +330,7 @@
     :host{all:initial}*{box-sizing:border-box}button,input{font:inherit}button{cursor:pointer;border:1px solid #d8dce3;border-radius:9px;background:#fff;color:#233044;padding:8px 10px}button:hover{background:#edf4ff}button:disabled{opacity:.6;cursor:wait}
     .wrap{font:13px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#223149}.toggle{display:block;margin-left:auto;color:white;background:#2769ca;border:none;box-shadow:0 3px 18px #0002;max-width:calc(100vw - 36px)}.toggle:hover{background:#1659ba}.toggle[data-state="warning"]{background:#925b14}.toggle[data-state="error"]{background:#a43131}
     .panel{width:310px;max-width:calc(100vw - 36px);background:#fff;border:1px solid #dce2eb;border-radius:14px;padding:15px;margin-bottom:9px;box-shadow:0 7px 30px #0002}.panel[hidden]{display:none}.head{font-size:16px;font-weight:700;margin-bottom:8px}.actions{display:flex;gap:6px;flex-wrap:wrap;margin:11px 0}label{display:block}input{margin-right:6px}.note{font-size:12px;line-height:1.6;color:#52627a;white-space:pre-wrap;overflow-wrap:anywhere}.count{margin:7px 0;color:#52627a}a{color:#2769ca}
-    </style><div class="wrap"><section class="panel" hidden><div class="head">知乎笔记助手 · 0.1.8</div><label><input type="checkbox" checked>点赞后自动采集</label><div class="count">正在读取本地队列…</div><div class="actions"><button data-action="manual">采集当前篇</button><button data-action="sync">同步</button><button data-action="export">导出正文 JSON</button><button data-action="notebook">打开笔记本</button><a data-action="original" hidden target="_blank" rel="noopener noreferrer">打开这篇回答 / 文章 ↗</a></div><div class="note" role="status" aria-live="polite"></div></section><button class="toggle" aria-expanded="false">知乎笔记 · 启动中</button></div>`;
+    </style><div class="wrap"><section class="panel" hidden><div class="head">知乎笔记助手 · 0.1.9</div><label><input type="checkbox" checked>点赞后自动采集</label><div class="count">正在读取本地队列…</div><div class="actions"><button data-action="manual">采集当前篇</button><button data-action="sync">同步</button><button data-action="export">导出正文 JSON</button><button data-action="notebook">打开笔记本</button><a data-action="original" hidden target="_blank" rel="noopener noreferrer">打开这篇回答 / 文章 ↗</a></div><div class="note" role="status" aria-live="polite"></div></section><button class="toggle" aria-expanded="false">知乎笔记 · 启动中</button></div>`;
   document.documentElement.appendChild(host);
   const panel = shadow.querySelector('.panel');
   const toggle = shadow.querySelector('.toggle');
