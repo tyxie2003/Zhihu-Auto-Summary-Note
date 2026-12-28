@@ -1,4 +1,4 @@
-# 验证说明 · v0.1.10
+# 验证说明 · v0.1.11
 
 在项目根目录执行。离线检查使用临时数据和模拟 API，不需要真实 Key。
 
@@ -8,6 +8,7 @@
 python3 -m unittest discover -s tests -p '*.py' -v
 node tests/test_dashboard.cjs
 node tests/test_capture_runtime.cjs
+node --test tests/test_capture_scope.cjs
 node tests/test_capture.cjs --core-only
 node --check static/app.js
 node --check browser/zhihu-notes.user.js
@@ -38,6 +39,8 @@ node tests/test_capture.cjs
 
 ## 实际使用核对
 
-先导出未同步素材备份；更新、重启服务后，用新配对脚本覆盖扩展编辑器中当前启用的脚本，保存并刷新知乎。确认面板标题为「知乎笔记助手 · 0.1.10」后，展开回答并点赞，或在已赞回答的独立页点「采集当前篇」。核对同步提示、链接和全文。
+先导出未同步素材备份；更新、重启服务后，用新配对脚本覆盖扩展编辑器中当前启用的脚本，保存并刷新知乎。确认面板标题为「知乎笔记助手 · 0.1.11」后，展开回答并点赞，或在已赞回答的独立页点「采集当前篇」。核对同步提示、链接和全文。
 
-本轮通过：后端 56 项、界面 14 项、采集运行 31 项，另有采集核心、语法和格式检查。运行测试使用模拟 DOM 和请求；新版在真实 Safari / Tampermonkey 上的运行及付费 API 尚未验证。
+本轮通过：后端 56 项、界面 14 项、采集运行 31 项，新增正文范围回归 4 项，并通过采集核心、语法检查。以用户提供的网页正文结构做了离线浏览器烟测（含内部 Comment 布局和嵌套 schema.org/Answer 两种模拟）。用户的真实 Safari / Userscripts 仍待核对。
+
+范围回归重点：只有明确的评论组件才被排除；普通布局类名包含 Comment 不应误杀正文；嵌套语义 `Answer` 不应取代选中回答的归属；不同 `.AnswerItem` 中的内容仍被隔离。
