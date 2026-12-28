@@ -53,7 +53,7 @@ function documentFixture() {
   ui.get('.panel').hidden = true;
   const shadow = {querySelector: selector => { assert(ui.has(selector), `Unexpected panel selector: ${selector}`); return ui.get(selector); }, appendChild() {}};
   const doc = {
-    cards: [], title: '测试问题 - 知乎', location: {href: 'https://www.zhihu.com/question/100'},
+    cards: [], commentAncestor: null, title: '测试问题 - 知乎', location: {href: 'https://www.zhihu.com/question/100'},
     defaultView: {getComputedStyle: node => ({display: node.hidden ? 'none' : 'block', visibility: 'visible'})},
     querySelectorAll(selector) { return selector.includes('.AnswerItem') ? this.cards.filter(card => card.isConnected) : []; },
     querySelector() { return null; },
@@ -63,11 +63,11 @@ function documentFixture() {
     click(button, trusted = true) { for (const handler of listeners.get('click') || []) handler({target: button, isTrusted: trusted}); }
   };
   doc.documentElement = {appendChild(host) { doc.host = host; }};
-  function card(id, {complete = true, liked = false, structural = true, metadata = null, answerId = null, question = '100'} = {}) {
-    const result = {id, present: true, complete, structural, metadata, answerId, question, text: `正文 ${id}`, buttons: [], parentElement: null,
+  function card(id, {complete = true, liked = false, structural = true, metadata = null, answerId = null, question = '100', author = ''} = {}) {
+    const result = {id, present: true, complete, structural, metadata, answerId, question, author, text: `正文 ${id}`, buttons: [], parentElement: null,
       get isConnected() { return this.present && doc.cards.includes(this); },
       matches(selector) { return selector.includes('.AnswerItem'); },
-      contains(button) { return button.card === this && button.isConnected; },
+      contains(node) { return node === this || (node.card === this && node.isConnected !== false); },
       getAttribute(name) { return name === 'data-zop' ? this.metadata : name === 'data-answer-id' ? this.answerId : null; },
       querySelector(selector) { return selector === '.RichContent.is-collapsed' && !this.complete ? {} : null; },
       querySelectorAll(selector) {
@@ -75,12 +75,13 @@ function documentFixture() {
         if (selector === 'button' || selector === 'button,a') return this.buttons.filter(button => button.isConnected);
         if (selector === '.RichContent-inner .RichText') return [child({tagName: 'SPAN', childNodes: [{nodeType: 3, nodeValue: this.text}]})];
         if (selector === '.ContentItem-title') return [child({textContent: `问题 ${this.id}`})];
+        if (selector.includes('.AuthorInfo-name') && this.author) return [child({tagName: 'META', textContent: '', getAttribute: name => name === 'content' ? this.author : null})];
         return [];
       }
     };
     function child(values) {
-      return {nodeType: 1, ownerDocument: doc, hidden: false, matches: () => false, getAttribute: () => null,
-        closest: selector => selector.includes('.AnswerItem') ? result : null, ...values};
+      return {nodeType: 1, card: result, ownerDocument: doc, hidden: false, matches: () => false, getAttribute: () => null,
+        closest: selector => selector.includes('.AnswerItem') ? result : selector.includes('Comment') ? doc.commentAncestor : null, ...values};
     }
     result.button = (active = false, comment = false) => {
       const button = {card: result, connected: true, liked: active, comment, disabled: false, ownerDocument: doc, hidden: false,
@@ -89,7 +90,7 @@ function documentFixture() {
         get textContent() { return this.liked ? '已赞同' : '赞同'; },
         getAttribute(name) { return name === 'aria-pressed' ? String(this.liked) : name === 'aria-label' ? this.label : null; },
         matches(selector) { return selector.startsWith('.') && this.className.split(/\s+/).includes(selector.slice(1)); },
-        closest(selector) { return selector === 'button' ? this : selector.includes('Comment') ? (this.comment ? {} : null) : selector.includes('.AnswerItem') ? result : null; },
+        closest(selector) { return selector === 'button' ? this : selector.includes('Comment') ? (this.comment ? {card: result} : doc.commentAncestor) : selector.includes('.AnswerItem') ? result : null; },
         getClientRects() { return this.isConnected ? [{}] : []; }
       };
       button.classList = {contains: name => name === 'is-active' && button.liked};
@@ -180,7 +181,8 @@ for (const mode of ['unpaired', 'network', 401, 403, 'rejected']) test(`Visible 
 });
 
 for (const [status, duplicate, label, detail] of [
-  ['incomplete', false, /待补全文/, /展开回答/],
+  ['incomplete', false, /待补全文/, /查看采集正文/],
+  ['incomplete', true, /待补全文/, /同一条笔记/],
   ['existing', false, /已存在/, /原文档已有/],
   ['pending', true, /已存在/, /同一条笔记/]
 ]) test(`Capture receipt ${status}/${duplicate} explains why there is no new completed note`, async () => {
@@ -318,4 +320,94 @@ test('The current vote-label format still ignores comments, synthetic clicks and
   button.liked = false; h.doc.click(button); button.liked = true;
   await h.time.advance(400); h.doc.click(button); button.liked = false;
   await h.time.advance(1500); assert.equal(h.queue().length, 0); assert.equal(h.posts().length, 0);
+});
+
+test('A shared Comment-matching ancestor must not discard the selected answer body or metadata', async () => {
+  // Reproduce the live diagnostic: three answer cards, one owned visible body,
+  // plainText succeeds, but closest(COMMENTS) finds a shared page wrapper.
+  const h = await start();
+  h.doc.commentAncestor = {className: 'QuestionPage-withComments'};
+  const main = h.card(reportedId, {question: reportedQuestion, metadata: `{"itemId":"${reportedId}"}`, author: 'CodePoet'});
+  h.doc.cards = [h.card('101', {metadata: '{"itemId":"101"}'}), main, h.card('102', {metadata: '{"itemId":"102"}'})];
+  h.doc.location.href = reportedUrl;
+  main.text = '文'.repeat(8988);
+  assert.equal(core.plainText(main.querySelectorAll('.RichContent-inner .RichText')[0]).text.length, 8988);
+  h.ui('[data-action="manual"]').click(); await flush();
+  assert.equal(h.posts().length, 1);
+  assert.equal(h.posts()[0].url, reportedUrl);
+  assert.equal(h.posts()[0].text.length, 8988);
+  assert.equal(h.posts()[0].complete, true);
+  assert.deepEqual(h.posts()[0].warnings, []);
+  assert.equal(h.posts()[0].title, `问题 ${reportedId}`);
+  assert.equal(h.posts()[0].author, 'CodePoet');
+});
+
+test('New likes under a shared Comment-matching ancestor still capture only the answer, never its comments', async () => {
+  const h = await start(), main = h.card(reportedId, {question: reportedQuestion, metadata: `{"itemId":"${reportedId}"}`});
+  h.doc.commentAncestor = {className: 'QuestionPage-withComments'};
+  h.doc.cards = [main]; h.doc.location.href = reportedUrl;
+  const comment = main.button(false, true);
+  h.doc.click(comment); comment.liked = true; await h.time.advance(1300);
+  assert.equal(h.posts().length, 0);
+  h.doc.click(main.buttons[0]); main.buttons[0].liked = true; await h.time.advance(1300);
+  assert.equal(h.posts().length, 1);
+  assert.equal(h.posts()[0].url, reportedUrl);
+  assert.equal(h.posts()[0].complete, true);
+  assert.equal(h.posts()[0].source, 'like');
+});
+
+test('Root Comment markers do not hide the answer; internal comments and nested answers still cannot supply its text or reading gates', () => {
+  const h = documentFixture(), main = h.card(reportedId, {question: reportedQuestion});
+  h.doc.cards = [main]; h.doc.location.href = reportedUrl; h.doc.commentAncestor = main;
+  const query = main.querySelectorAll.bind(main), comment = {card: main}, nested = h.card('102');
+  main.querySelectorAll = selector => {
+    const nodes = query(selector);
+    if (selector !== '.RichContent-inner .RichText') return nodes;
+    const body = nodes[0];
+    return [...nodes,
+      {...body, childNodes: [{nodeType: 3, nodeValue: '不能采入的评论正文'}], closest: rule => rule.includes('Comment') ? comment : rule.includes('.AnswerItem') ? main : null},
+      {...body, childNodes: [{nodeType: 3, nodeValue: '不能采入的嵌套回答'}], closest: rule => rule.includes('.AnswerItem') ? nested : null}];
+  };
+  for (const text of ['阅读全文', '登录后查看']) {
+    const button = main.button(false, true);
+    Object.defineProperty(button, 'textContent', {value: text});
+  }
+  const complete = core.extract(main, h.doc);
+  assert.equal(complete.text, main.text); assert.equal(complete.complete, true);
+  assert.deepEqual(complete.warnings, []);
+  const gate = main.button(); Object.defineProperty(gate, 'textContent', {value: '登录后查看'});
+  const gated = core.extract(main, h.doc);
+  assert.equal(gated.complete, false); assert(gated.warnings.some(warning => warning.includes('登录或付费')));
+  main.complete = false;
+  assert(core.extract(main, h.doc).warnings.some(warning => warning.includes('尚未展开')));
+});
+
+test('Article ownership ignores page-level Comment markers but rejects a comment vote inside a nested article', () => {
+  const h = documentFixture(), article = h.card('200'), query = article.querySelectorAll.bind(article);
+  const body = query('.RichContent-inner .RichText')[0], outside = {};
+  h.doc.cards = [article]; h.doc.location.href = 'https://zhuanlan.zhihu.com/p/200'; h.doc.commentAncestor = outside;
+  article.matches = () => false;
+  article.querySelector = selector => selector === '.Post-RichText,[itemprop="articleBody"]' ? body : null;
+  article.querySelectorAll = selector => selector === '.Post-RichText' ? [body] : query(selector);
+  h.doc.querySelectorAll = selector => selector === '.Post-Main,article' ? [article] : [];
+  const commentContainer = {card: article}, nestedArticle = {contains: () => false};
+  const comment = article.button(false, true), mainVote = article.buttons[0];
+  for (const button of [mainVote, comment]) button.closest = selector => selector === 'button' ? button :
+    selector.includes('Comment') ? (button.comment ? commentContainer : outside) :
+    selector === '.Post-Main,article' ? (button.comment ? nestedArticle : article) : null;
+  assert.equal(core.manualTarget(h.doc), article);
+  const extracted = core.extract(article, h.doc);
+  assert.equal(extracted.text, article.text); assert.equal(extracted.complete, true);
+  assert.equal(core.likeTarget({isTrusted: true, target: mainVote}, h.doc)?.card, article);
+  assert.equal(core.likeTarget({isTrusted: true, target: comment}, h.doc), null);
+});
+
+test('A surviving vote moved into a nested answer cannot remain the original answer vote', () => {
+  const h = documentFixture(), main = h.card(reportedId, {question: reportedQuestion}), nested = h.card('102');
+  h.doc.cards = [main]; h.doc.location.href = reportedUrl;
+  const button = main.buttons[0], closest = button.closest.bind(button);
+  button.closest = selector => selector.includes('.AnswerItem') ? nested : closest(selector);
+  const expected = {...core.identity(main, h.doc), page: reportedUrl};
+  assert(main.contains(button));
+  assert.equal(core.relocateLike({card: main, button}, expected, h.doc), null);
 });

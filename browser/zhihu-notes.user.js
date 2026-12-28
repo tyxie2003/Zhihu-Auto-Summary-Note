@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         知乎笔记助手
 // @namespace    zhihu-notes-local
-// @version      0.1.9
+// @version      0.1.10
 // @description  点赞后采集当前回答，保存在浏览器并同步到本机笔记本。
 // @match        https://www.zhihu.com/*
 // @match        https://zhuanlan.zhihu.com/*
@@ -39,8 +39,15 @@
     return null;
   }
 
+  function inComments(node, boundary) {
+    const comment = node.closest(COMMENTS);
+    // A page wrapper can mention Comment without being this answer's comments.
+    // Only descendants of the owning answer/article qualify; its root does not.
+    return !!comment && (!boundary || (comment !== boundary && boundary.contains(comment)));
+  }
+
   function ownNodes(card, selector) {
-    return [...card.querySelectorAll(selector)].filter(node => !node.closest(COMMENTS) &&
+    return [...card.querySelectorAll(selector)].filter(node => !inComments(node, card) &&
       (!card.matches(ANSWERS) || node.closest(ANSWERS) === card));
   }
 
@@ -184,7 +191,7 @@
     const result = body ? plainText(body) : {text: '', warnings: []};
     const warnings = result.warnings;
     let complete = !!result.text;
-    if (!body || !result.text) warnings.push('没有读取到正文，请等待页面加载或展开回答后重新采集。');
+    if (!body || !result.text) warnings.push('没有读取到正文（0 字符）：页面尚未加载正文，或采集脚本未能识别正文结构。');
     const collapsed = card.matches('.is-collapsed') || !!card.querySelector('.RichContent.is-collapsed') || ownNodes(card, 'button,a').some(node =>
       visible(node) && /^(?:阅读全文|展开全文|展开阅读|继续阅读)/.test(node.textContent.trim()));
     if (collapsed) { complete = false; warnings.push('回答尚未展开，当前内容可能只是摘要。'); }
@@ -196,7 +203,7 @@
     const now = new Date();
     return {
       url: item.url, title: (titleNode?.textContent || doc.title.replace(/\s*[-–—]\s*知乎.*$/, '')).trim(),
-      author: (authorNode?.textContent || '').trim(), text: result.text,
+      author: (authorNode?.getAttribute('content') || authorNode?.textContent || '').trim(), text: result.text,
       captured_at: now.toISOString(), captured_date: localDate(now), source, complete, warnings: [...new Set(warnings)]
     };
   }
@@ -216,8 +223,8 @@
     return inner.length === 1 ? inner[0] : null;
   }
 
-  function positiveVote(button) {
-    if (!button || button.closest(COMMENTS) || button.matches('.VoteButton--down')) return false;
+  function positiveVote(button, boundary = button?.closest(ANSWERS) || button?.closest('.Post-Main,article')) {
+    if (!button || inComments(button, boundary) || button.matches('.VoteButton--down')) return false;
     const label = (button.getAttribute('aria-label') || button.getAttribute('title') || '').trim();
     if (/反对|不喜欢/.test(label)) return false;
     return button.matches('.VoteButton--up') || /^(?:赞同|赞同回答|赞同文章|喜欢文章|已赞同|取消赞同|已喜欢)(?:\s+\d[\d.,]*(?:\s*[万千亿kKmM])?\s*\+?)?$/.test(label);
@@ -237,7 +244,7 @@
     if (card) return {button, card};
     const current = canonical(doc.location.href, doc.location.href);
     const article = current?.key.startsWith('article:') ? articleContainer(doc) : null;
-    if (article?.contains(button)) return {button, card: article};
+    if (article?.contains(button) && !inComments(button, article)) return {button, card: article};
     return null;
   }
 
@@ -281,10 +288,10 @@
   function relocateLike(target, expected, doc) {
     const card = cardForIdentity(expected, target.card, doc);
     if (!card) return null;
-    if (target.button.isConnected && card.contains(target.button) && positiveVote(target.button) && visible(target.button)) {
+    const buttons = ownNodes(card, 'button').filter(button => positiveVote(button, card) && visible(button));
+    if (target.button.isConnected && buttons.includes(target.button)) {
       return {card, button: target.button};
     }
-    const buttons = ownNodes(card, 'button').filter(button => positiveVote(button) && visible(button));
     return buttons.length === 1 ? {card, button: buttons[0]} : null;
   }
 
@@ -330,7 +337,7 @@
     :host{all:initial}*{box-sizing:border-box}button,input{font:inherit}button{cursor:pointer;border:1px solid #d8dce3;border-radius:9px;background:#fff;color:#233044;padding:8px 10px}button:hover{background:#edf4ff}button:disabled{opacity:.6;cursor:wait}
     .wrap{font:13px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#223149}.toggle{display:block;margin-left:auto;color:white;background:#2769ca;border:none;box-shadow:0 3px 18px #0002;max-width:calc(100vw - 36px)}.toggle:hover{background:#1659ba}.toggle[data-state="warning"]{background:#925b14}.toggle[data-state="error"]{background:#a43131}
     .panel{width:310px;max-width:calc(100vw - 36px);background:#fff;border:1px solid #dce2eb;border-radius:14px;padding:15px;margin-bottom:9px;box-shadow:0 7px 30px #0002}.panel[hidden]{display:none}.head{font-size:16px;font-weight:700;margin-bottom:8px}.actions{display:flex;gap:6px;flex-wrap:wrap;margin:11px 0}label{display:block}input{margin-right:6px}.note{font-size:12px;line-height:1.6;color:#52627a;white-space:pre-wrap;overflow-wrap:anywhere}.count{margin:7px 0;color:#52627a}a{color:#2769ca}
-    </style><div class="wrap"><section class="panel" hidden><div class="head">知乎笔记助手 · 0.1.9</div><label><input type="checkbox" checked>点赞后自动采集</label><div class="count">正在读取本地队列…</div><div class="actions"><button data-action="manual">采集当前篇</button><button data-action="sync">同步</button><button data-action="export">导出正文 JSON</button><button data-action="notebook">打开笔记本</button><a data-action="original" hidden target="_blank" rel="noopener noreferrer">打开这篇回答 / 文章 ↗</a></div><div class="note" role="status" aria-live="polite"></div></section><button class="toggle" aria-expanded="false">知乎笔记 · 启动中</button></div>`;
+    </style><div class="wrap"><section class="panel" hidden><div class="head">知乎笔记助手 · 0.1.10</div><label><input type="checkbox" checked>点赞后自动采集</label><div class="count">正在读取本地队列…</div><div class="actions"><button data-action="manual">采集当前篇</button><button data-action="sync">同步</button><button data-action="export">导出正文 JSON</button><button data-action="notebook">打开笔记本</button><a data-action="original" hidden target="_blank" rel="noopener noreferrer">打开这篇回答 / 文章 ↗</a></div><div class="note" role="status" aria-live="polite"></div></section><button class="toggle" aria-expanded="false">知乎笔记 · 启动中</button></div>`;
   document.documentElement.appendChild(host);
   const panel = shadow.querySelector('.panel');
   const toggle = shadow.querySelector('.toggle');
@@ -484,7 +491,7 @@
         const existing = rows.filter(row => row.status === 'existing').length;
         const duplicate = rows.filter(row => row.duplicate && row.status !== 'existing').length;
         const messages = [`已同步 ${rows.length} 篇到本地笔记本。`];
-        if (incomplete) messages.push(`${incomplete} 篇待补全文：展开回答后点“采集当前篇”，再生成笔记。`);
+        if (incomplete) messages.push(`${incomplete} 篇待补全文：在笔记本点“!”或“查看采集正文”查看具体原因，补全后重新采集。`);
         if (existing) messages.push(`${existing} 篇旧文档已记录：笔记本会标为“原文档已有”，不会再次整理。`);
         if (duplicate) messages.push(`${duplicate} 篇已存在：已对应到同一条笔记，不会新增重复条目。`);
         if (rows.some(row => row.status === 'pending')) messages.push('完整正文可在笔记本的“待整理”中找到。');
@@ -542,7 +549,7 @@
     const record = extract(card, document, source);
     await save(record);
     pending.get(record.url)?.disconnect(); pending.delete(record.url);
-    say(record.complete ? '正文已加入本地待同步队列。' : '已保存当前内容，但尚未确认全文。请展开回答，或打开独立页面后点“采集当前篇”。', {label: record.complete ? '' : '待补全文', url: record.complete ? '' : record.url});
+    say(record.complete ? '正文已加入本地待同步队列。' : `本次读取 ${record.text.length} 字符，尚未确认全文。${record.warnings.join(' ')}`, {label: record.complete ? '' : '待补全文', url: record.complete ? '' : record.url});
     if (!record.complete) watchExpansion(card, record);
     await sync(record.complete);
   }

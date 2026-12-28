@@ -81,6 +81,51 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(self.app.jobs.qsize(), 1)
         self.assertEqual(self.app.state()["notes"][0]["status"], "queued")
 
+    def test_empty_and_equal_length_incomplete_sources_upgrade_without_duplicate_jobs(self):
+        self.configured()
+        provider = mock.Mock(side_effect=AssertionError("采集回归测试不能调用 API。"))
+        self.app.api_callable = provider
+        full_text = source()["text"]
+        cases = (
+            ("empty", "123", "", "没有读取到正文，请等待页面加载或展开回答后重新采集。"),
+            ("equal_length", "456", full_text, "回答尚未展开，当前内容可能只是摘要。"),
+        )
+        for case, answer, previous_text, warning in cases:
+            with self.subTest(case=case):
+                count_before = len(self.app.state()["notes"])
+                jobs_before = self.app.jobs.qsize()
+                first = self.app.capture(source(answer, text=previous_text, complete=False, warnings=[warning]))
+                previous = next(note for note in self.app.state()["notes"] if note["id"] == first["id"])
+                self.assertEqual(previous["text"], previous_text)
+                self.assertEqual(previous["warnings"], [warning])
+                self.assertFalse(previous["complete"])
+                self.assertEqual(previous["status"], "incomplete")
+                self.assertEqual(self.app.jobs.qsize(), jobs_before)
+
+                full = source(answer, text=full_text, complete=True, warnings=[])
+                upgraded = self.app.capture(full)
+                self.assertTrue(upgraded["ok"])
+                self.assertTrue(upgraded["duplicate"])
+                self.assertEqual(upgraded["id"], first["id"])
+                self.assertEqual(upgraded["status"], "queued")
+                notes = self.app.state()["notes"]
+                self.assertEqual(len(notes), count_before + 1)
+                matches = [note for note in notes if note["id"] == first["id"]]
+                self.assertEqual(len(matches), 1)
+                self.assertEqual(matches[0]["text"], full_text)
+                self.assertTrue(matches[0]["complete"])
+                self.assertEqual(matches[0]["warnings"], [])
+                self.assertEqual(matches[0]["status"], "queued")
+                self.assertEqual(self.app.jobs.qsize(), jobs_before + 1)
+
+                duplicate = self.app.capture(full)
+                self.assertTrue(duplicate["duplicate"])
+                self.assertEqual(duplicate["id"], first["id"])
+                self.assertEqual(duplicate["status"], "queued")
+                self.assertEqual(len(self.app.state()["notes"]), count_before + 1)
+                self.assertEqual(self.app.jobs.qsize(), jobs_before + 1)
+        provider.assert_not_called()
+
     def test_existing_markdown_prevents_cost_and_does_not_enter_export(self):
         self.configured()
         result = self.app.add_existing("2026-01-01\n\n[旧笔记](https://www.zhihu.com/question/99/answer/123)：已整理\n")
