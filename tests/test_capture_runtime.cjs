@@ -84,10 +84,11 @@ function documentFixture() {
     }
     result.button = (active = false, comment = false) => {
       const button = {card: result, connected: true, liked: active, comment, disabled: false, ownerDocument: doc, hidden: false,
+        className: 'Button VoteButton VoteButton--up', label: '赞同',
         get isConnected() { return this.connected && result.isConnected; },
         get textContent() { return this.liked ? '已赞同' : '赞同'; },
-        getAttribute(name) { return name === 'aria-pressed' ? String(this.liked) : name === 'aria-label' ? '赞同' : null; },
-        matches: selector => selector === '.VoteButton--up',
+        getAttribute(name) { return name === 'aria-pressed' ? String(this.liked) : name === 'aria-label' ? this.label : null; },
+        matches(selector) { return selector.startsWith('.') && this.className.split(/\s+/).includes(selector.slice(1)); },
         closest(selector) { return selector === 'button' ? this : selector.includes('Comment') ? (this.comment ? {} : null) : selector.includes('.AnswerItem') ? result : null; },
         getClientRects() { return this.isConnected ? [{}] : []; }
       };
@@ -283,4 +284,38 @@ test('Only an unidentified single detail card may use the current URL as its ide
   h.doc.location.href = `https://www.zhihu.com/question/${reportedQuestion}`;
   h.ui('[data-action="manual"]').click(); await flush();
   assert.equal(h.posts().length, 1); assert.match(h.ui('.note').textContent, /请打开某个回答或文章的独立页面/);
+});
+
+test('The uploaded Zhihu button has no up-class and a space before 万; a real new like must be captured', async () => {
+  // Keep only the observed public control shape; do not commit the uploaded
+  // article, account state or opaque CSS class names to the repository.
+  const h = await start(), main = h.card(reportedId, {question: reportedQuestion});
+  const button = main.buttons[0]; button.className = 'Button VoteButton'; button.label = '赞同 1.5 万';
+  h.doc.location.href = reportedUrl; h.doc.cards = [main];
+  h.doc.click(button); button.liked = true; await h.time.advance(1300);
+  assert.equal(h.posts().length, 1); assert.equal(h.posts()[0].url, reportedUrl);
+  assert.equal(h.posts()[0].source, 'like'); assert.equal(h.queue().length, 0);
+});
+
+test('Formatted vote counts accept spacing and separators without treating unrelated controls as votes', () => {
+  const h = documentFixture(), main = h.card(reportedId); h.doc.cards = [main];
+  const button = main.buttons[0]; button.className = 'Button VoteButton';
+  for (const label of ['赞同', '赞同 15', '赞同 1,500', '赞同 1.5万', '赞同 1.5 万', '赞同 1.5\u00a0万', '赞同 1.5\u202f万', '赞同 1.5 万+', '赞同文章 2 千']) {
+    button.label = label;
+    assert.equal(core.likeTarget({isTrusted: true, target: button}, h.doc)?.button, button, label);
+  }
+  for (const label of ['反对', '不喜欢', '赞同这个想法', '赞同 万', '赞同 ...', '赞同 1.5 万 次']) {
+    button.label = label; assert.equal(core.likeTarget({isTrusted: true, target: button}, h.doc), null, label);
+  }
+});
+
+test('The current vote-label format still ignores comments, synthetic clicks and cancelled likes', async () => {
+  const h = await start({paired: false}), main = h.card(reportedId); h.doc.cards = [main];
+  const button = main.buttons[0]; button.className = 'Button VoteButton'; button.label = '赞同 1.5 万';
+  const comment = main.button(false, true); comment.className = 'Button VoteButton'; comment.label = button.label;
+  h.doc.click(button, false); h.doc.click(comment);
+  button.liked = true; h.doc.click(button); await h.time.advance(1500); assert.equal(h.queue().length, 0);
+  button.liked = false; h.doc.click(button); button.liked = true;
+  await h.time.advance(400); h.doc.click(button); button.liked = false;
+  await h.time.advance(1500); assert.equal(h.queue().length, 0); assert.equal(h.posts().length, 0);
 });
