@@ -8,8 +8,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../browser/zhihu-notes.user.js'), 'utf8');
+const core = require('../browser/zhihu-notes.user.js');
 const flush = () => new Promise(resolve => setImmediate(resolve));
-const answerUrl = id => `https://www.zhihu.com/question/100/answer/${id}`;
+const answerUrl = (id, question = '100') => `https://www.zhihu.com/question/${question}/answer/${id}`;
+const reportedId = '2103890353313027730', reportedQuestion = '9355858332';
+const reportedUrl = answerUrl(reportedId, reportedQuestion);
 
 function clock() {
   let now = Date.parse('2026-12-26T20:00:00Z'), next = 0;
@@ -60,15 +63,15 @@ function documentFixture() {
     click(button, trusted = true) { for (const handler of listeners.get('click') || []) handler({target: button, isTrusted: trusted}); }
   };
   doc.documentElement = {appendChild(host) { doc.host = host; }};
-  function card(id, {complete = true, liked = false} = {}) {
-    const result = {id, present: true, complete, text: `正文 ${id}`, buttons: [], parentElement: null,
+  function card(id, {complete = true, liked = false, structural = true, metadata = null, answerId = null, question = '100'} = {}) {
+    const result = {id, present: true, complete, structural, metadata, answerId, question, text: `正文 ${id}`, buttons: [], parentElement: null,
       get isConnected() { return this.present && doc.cards.includes(this); },
       matches(selector) { return selector.includes('.AnswerItem'); },
       contains(button) { return button.card === this && button.isConnected; },
-      getAttribute() { return null; },
+      getAttribute(name) { return name === 'data-zop' ? this.metadata : name === 'data-answer-id' ? this.answerId : null; },
       querySelector(selector) { return selector === '.RichContent.is-collapsed' && !this.complete ? {} : null; },
       querySelectorAll(selector) {
-        if (selector.startsWith('meta[itemprop="url"]')) return [child({getAttribute: () => answerUrl(this.id)})];
+        if (selector.startsWith('meta[itemprop="url"]')) return this.structural ? [child({getAttribute: () => answerUrl(this.id, this.question)})] : [];
         if (selector === 'button' || selector === 'button,a') return this.buttons.filter(button => button.isConnected);
         if (selector === '.RichContent-inner .RichText') return [child({tagName: 'SPAN', childNodes: [{nodeType: 3, nodeValue: this.text}]})];
         if (selector === '.ContentItem-title') return [child({textContent: `问题 ${this.id}`})];
@@ -199,4 +202,85 @@ test('Paused and initialization-error status remain visible on the mounted float
   assert(paused.doc.host); assert.match(paused.ui('.toggle').textContent, /已暂停/); assert.equal(paused.posts().length, 0);
   const failed = await start({storageError: true});
   assert(failed.doc.host); assert.match(failed.ui('.toggle').textContent, /启动失败/); assert.equal(failed.ui('.panel').hidden, false);
+});
+
+test('Top-level numeric and string IDs retain every digit, including escaped keys and nested metadata', () => {
+  const values = [
+    `{"type":"answer","itemId":${reportedId}}`,
+    `{"itemId":"${reportedId}"}`,
+    `{"item\\u0049d":${reportedId},"type":"answer"}`,
+    `{"nested":[{"itemId":123,"text":"} ]"}],"itemId":${reportedId}}`,
+    JSON.stringify({description: '{"itemId":123}', itemId: reportedId, nested: {itemId: '999'}})
+  ];
+  for (const value of values) assert.deepEqual(core.readZopIdentity(value), {state: 'valid', id: reportedId}, value);
+});
+
+test('Malformed, ambiguous and non-integer metadata cannot become an answer ID', () => {
+  const values = [
+    '{"itemId":1,"itemId":2}', '{"itemId":1,"item\\u0049d":2}',
+    `{"itemId":${reportedId},"type":"answer","type":"article"}`,
+    '{"itemId":1e19}', '{"itemId":123.0}', '{"itemId":-1}', '{"itemId":true}', '{"itemId":null}',
+    '{"itemId":{}}', '{"itemId":[]}', '{"itemId":"1e19"}', '{"itemId":" 123 "}',
+    '{"itemId":01}', '{"itemId":123,}', '[{"itemId":123}]', 'null',
+    '{"itemId":123,"type":"article"}', '{"nested":{"itemId":123}}',
+    JSON.stringify({description: '{"itemId":123}'}), JSON.stringify('{"itemId":123}')
+  ];
+  for (const value of values) assert.equal(core.readZopIdentity(value).id, null, value);
+});
+
+for (const structural of [true, false]) test(`Manual capture selects the reported answer beside recommendations (${structural ? 'URL metadata' : 'numeric JSON ID'})`, async () => {
+  const h = await start(), main = h.card(reportedId, {liked: true, question: reportedQuestion, structural,
+    metadata: structural ? null : `{"itemId":${reportedId},"type":"answer"}`});
+  h.doc.location.href = reportedUrl;
+  h.doc.cards = [h.card('102', {question: reportedQuestion}), main, h.card('103', {question: reportedQuestion})];
+  h.ui('[data-action="manual"]').click(); await flush();
+  assert.equal(h.posts().length, 1); assert.equal(h.posts()[0].url, reportedUrl);
+  assert.equal(h.posts()[0].source, 'manual'); assert.equal(h.posts()[0].text, main.text);
+  assert.equal(h.queue().length, 0); assert.match(h.ui('.toggle').textContent, /已同步/);
+});
+
+test('Long text and numeric 19-digit metadata survive a replaced like button without rounding', async () => {
+  const h = await start(), main = h.card(reportedId, {question: reportedQuestion, structural: false,
+    metadata: `{"itemId":${reportedId},"type":"answer"}`});
+  main.text = '长正文'.repeat(40000);
+  h.doc.location.href = reportedUrl; h.doc.cards = [h.card('102', {liked: true}), main];
+  h.doc.click(main.buttons[0]); main.buttons[0].connected = false; main.button(true);
+  await h.time.advance(1300);
+  assert.equal(h.posts().length, 1); assert.equal(h.posts()[0].url, reportedUrl);
+  assert.equal(h.posts()[0].text.length, 120000); assert.equal(h.posts()[0].text, main.text);
+  assert.equal(h.posts()[0].complete, true); assert.equal(h.queue().length, 0);
+});
+
+test('A bad metadata candidate cannot hide a precise attribute; explicit identity conflicts are rejected', () => {
+  const h = documentFixture(); h.doc.location.href = reportedUrl;
+  const main = h.card(reportedId, {structural: false, answerId: reportedId, metadata: '{"itemId":1e19}'});
+  h.doc.cards = [main]; assert.equal(core.identity(main, h.doc).url, reportedUrl);
+  main.metadata = '{"itemId":123}';
+  assert.throws(() => core.identity(main, h.doc), /不一致/);
+  main.structural = true; main.question = reportedQuestion; main.answerId = '123'; main.metadata = null;
+  assert.throws(() => core.identity(main, h.doc), /不一致/);
+});
+
+test('A detail page never falls back to the first recommendation, ambiguous copies or an explicit wrong ID', async () => {
+  for (const mode of ['missing', 'duplicate', 'conflict', 'stale', 'unidentified-multiple']) {
+    const h = await start(); h.doc.location.href = reportedUrl;
+    if (mode === 'missing') h.doc.cards = [h.card('102'), h.card('103')];
+    if (mode === 'duplicate') h.doc.cards = [h.card(reportedId), h.card(reportedId)];
+    if (mode === 'conflict') h.doc.cards = [h.card(reportedId, {answerId: '999'})];
+    if (mode === 'stale') h.doc.cards = [h.card('999', {structural: false, metadata: '{"itemId":999}'})];
+    if (mode === 'unidentified-multiple') h.doc.cards = [h.card(reportedId, {structural: false}), h.card('102', {structural: false})];
+    h.ui('[data-action="manual"]').click(); await flush();
+    assert.equal(h.posts().length, 0, mode); assert.equal(h.queue().length, 0, mode);
+    assert.match(h.ui('.note').textContent, /当前独立页/); assert.match(h.ui('.note').textContent, /等待加载完成或刷新/);
+  }
+});
+
+test('Only an unidentified single detail card may use the current URL as its identity', async () => {
+  const h = await start(); h.doc.location.href = reportedUrl;
+  const main = h.card(reportedId, {structural: false}); h.doc.cards = [main];
+  h.ui('[data-action="manual"]').click(); await flush();
+  assert.equal(h.posts().length, 1); assert.equal(h.posts()[0].url, reportedUrl);
+  h.doc.location.href = `https://www.zhihu.com/question/${reportedQuestion}`;
+  h.ui('[data-action="manual"]').click(); await flush();
+  assert.equal(h.posts().length, 1); assert.match(h.ui('.note').textContent, /请打开某个回答或文章的独立页面/);
 });

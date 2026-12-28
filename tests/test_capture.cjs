@@ -19,12 +19,20 @@ async function main() {
   assert.equal(core.canonical('javascript:alert(1)', 'https://www.zhihu.com'), null);
   assert.equal(core.canonical('https://zhuanlan.zhihu.com/p/123', 'https://www.zhihu.com').key, 'article:123');
 
-  let metadata = '{"type":"answer","itemId":9007199254740993999}';
-  const fakeCard = {matches: () => true, querySelectorAll: () => [], getAttribute: name => name === 'data-zop' ? metadata : null};
+  let metadata = '{"type":"answer","itemId":9007199254740993999}', answerAttribute = null;
+  const fakeCard = {matches: () => true, querySelectorAll: () => [], getAttribute: name => name === 'data-zop' ? metadata : name === 'data-answer-id' ? answerAttribute : null};
   const fakeDoc = {location: {href: 'https://www.zhihu.com/question/100'}, querySelectorAll: () => [fakeCard]};
-  assert.throws(() => core.identity(fakeCard, fakeDoc), /可靠/, 'Unsafe numeric JSON identifiers must be refused, not rounded');
+  assert.equal(core.identity(fakeCard, fakeDoc).key, 'answer:9007199254740993999', 'Read numeric IDs from their original JSON token, never a rounded Number');
   metadata = '{"type":"answer","itemId":"9007199254740993999"}';
   assert.equal(core.identity(fakeCard, fakeDoc).url, 'https://www.zhihu.com/question/100/answer/9007199254740993999');
+  metadata = '{"type":"answer","itemId":2103890353313027730}';
+  assert.equal(core.identity(fakeCard, fakeDoc).key, 'answer:2103890353313027730');
+  answerAttribute = '123';
+  assert.throws(() => core.identity(fakeCard, fakeDoc), /不一致/, 'Conflicting precise identifiers must not be guessed');
+  metadata = '{"type":"answer","itemId":2.1038903533130277e18}';
+  assert.equal(core.identity(fakeCard, fakeDoc).key, 'answer:123', 'An invalid metadata candidate must not hide a valid attribute');
+  answerAttribute = null;
+  assert.throws(() => core.identity(fakeCard, fakeDoc), /可靠/, 'Scientific notation is not a precise decimal identifier');
   let pressed = false;
   const fakeButton = {
     disabled: false, textContent: '赞同 2', classList: {contains: value => value === 'is-active' && pressed},
@@ -37,7 +45,7 @@ async function main() {
   pressed = true;
   assert.equal(core.likeTarget({isTrusted: true, target: fakeTarget}, fakeDoc), null);
   if (process.argv.includes('--core-only')) {
-    console.log('PASS core only: canonical answer/article URLs, 19-digit string preservation, refusal of unsafe numeric IDs, trusted-event filtering, cancellation filtering. DOM/browser suite was not run.');
+    console.log('PASS core only: canonical answer/article URLs, lossless 19-digit JSON IDs, conflicting/invalid identity rejection, trusted-event filtering, cancellation filtering. DOM/browser suite was not run.');
     return;
   }
 

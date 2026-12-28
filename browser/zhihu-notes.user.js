@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         知乎笔记助手
 // @namespace    zhihu-notes-local
-// @version      0.1.7
+// @version      0.1.8
 // @description  点赞后采集当前回答，保存在浏览器并同步到本机笔记本。
 // @match        https://www.zhihu.com/*
 // @match        https://zhuanlan.zhihu.com/*
@@ -44,6 +44,62 @@
       (!card.matches(ANSWERS) || node.closest(ANSWERS) === card));
   }
 
+  // Validate JSON first, then read the top-level token from the original text.
+  // JSON.parse's rounded Number value is never used as an answer identifier.
+  function readZopIdentity(raw) {
+    const invalid = {state: 'invalid', id: null};
+    if (raw == null || raw.trim() === '') return {state: 'missing', id: null};
+    const source = raw.trim();
+    let parsed;
+    try { parsed = JSON.parse(source); } catch (_) { return invalid; }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return invalid;
+
+    const space = start => { let i = start; while (/[ \t\r\n]/.test(source[i] || 'x')) i++; return i; };
+    function stringEnd(start) {
+      let i = start + 1;
+      while (i < source.length) {
+        if (source[i] === '\\') i += 2;
+        else if (source[i++] === '"') return i;
+      }
+      return source.length; // Unreachable after successful JSON validation.
+    }
+    function valueEnd(start) {
+      if (source[start] === '"') return stringEnd(start);
+      if (source[start] === '{' || source[start] === '[') {
+        let depth = 0, i = start;
+        while (i < source.length) {
+          const char = source[i];
+          if (char === '"') { i = stringEnd(i); continue; }
+          if (char === '{' || char === '[') depth++;
+          if ((char === '}' || char === ']') && --depth === 0) return i + 1;
+          i++;
+        }
+        return source.length;
+      }
+      let i = start;
+      while (i < source.length && !/[ \t\r\n,}]/.test(source[i])) i++;
+      return i;
+    }
+
+    const keys = new Set();
+    let i = 1, token = null;
+    while ((i = space(i)) < source.length && source[i] !== '}') {
+      const end = stringEnd(i);
+      const key = JSON.parse(source.slice(i, end));
+      if (keys.has(key)) return invalid; // Includes escaped aliases of a key.
+      keys.add(key);
+      const start = space(space(end) + 1); // Skip the validated colon.
+      i = valueEnd(start);
+      if (key === 'itemId') token = source.slice(start, i);
+      i = space(i);
+      if (source[i] === ',') i++;
+    }
+    if (keys.has('type') && parsed.type !== 'answer') return invalid;
+    if (token === null) return {state: 'missing', id: null};
+    const id = token[0] === '"' ? JSON.parse(token) : token;
+    return typeof id === 'string' && /^\d+$/.test(id) ? {state: 'valid', id} : invalid;
+  }
+
   function identity(card, doc, allowPageFallback = true) {
     const base = doc.location.href;
     if (!card.matches(ANSWERS)) {
@@ -55,21 +111,24 @@
     const links = ownNodes(card, 'meta[itemprop="url"], .ContentItem-title > a[href], .ContentItem-time > a[href], a.ContentItem-time[href]');
     const found = links.map(node => canonical(node.getAttribute('content') || node.getAttribute('href'), base))
       .filter(item => item && item.key.startsWith('answer:'));
-    if (found.length && found.every(item => item.key === found[0].key)) return found[0];
-    if (found.length) throw new Error('回答链接不一致，请打开该回答的独立页面重新采集。');
-    let data;
-    try { data = JSON.parse(card.getAttribute('data-zop') || '{}'); } catch (_) { data = {}; }
-    const rawId = data.itemId || card.getAttribute('data-answer-id') || '';
-    // Numeric IDs beyond 2^53 have already lost precision in JSON.parse.
-    const itemId = typeof rawId === 'number' && !Number.isSafeInteger(rawId) ? '' : String(rawId).trim();
+    const attribute = (card.getAttribute('data-answer-id') || '').trim();
+    const zop = readZopIdentity(card.getAttribute('data-zop'));
+    // Each source is checked independently: an invalid candidate must not mask
+    // a precise attribute or link. Conflicting valid identities remain unsafe.
+    const ids = new Set(found.map(item => item.key.slice('answer:'.length)));
+    if (/^\d+$/.test(attribute)) ids.add(attribute);
+    if (zop.state === 'valid') ids.add(zop.id);
+    if (ids.size > 1) throw new Error('这条回答的身份信息不一致，请等待页面加载完成或刷新后重试。');
+    if (found.length) return found[0];
+    const itemId = [...ids][0];
     const question = new URL(base).pathname.match(/^\/question\/(\d+)(?:\/|$)/);
-    if (/^\d+$/.test(itemId) && question && (!data.type || data.type === 'answer')) {
+    if (itemId && question) {
       return canonical(`https://www.zhihu.com/question/${question[1]}/answer/${itemId}`, base);
     }
     // Explicit identity must win over a stale detail-page URL after a rerender.
     const current = canonical(base, base);
     const all = [...doc.querySelectorAll(ANSWERS)].filter(node => !node.parentElement?.closest(ANSWERS));
-    if (allowPageFallback && !rawId && current?.key.startsWith('answer:') && all.length === 1 && all[0] === card) return current;
+    if (allowPageFallback && !attribute && zop.state === 'missing' && current?.key.startsWith('answer:') && all.length === 1 && all[0] === card) return current;
     throw new Error('未找到可靠的回答链接，请打开该回答的独立页面。');
   }
 
@@ -187,10 +246,20 @@
     if (current?.key.startsWith('article:')) {
       const card = articleContainer(doc);
       if (card) return card;
+      throw new Error('当前文章页尚未加载唯一可确认的正文，请等待加载完成或刷新后重试。');
     }
     if (current?.key.startsWith('answer:')) {
       const cards = [...doc.querySelectorAll(ANSWERS)].filter(node => !node.parentElement?.closest(ANSWERS));
-      if (cards.length === 1) return cards[0];
+      const matches = cards.filter(card => {
+        try { return identity(card, doc, false).key === current.key; } catch (_) { return false; }
+      });
+      if (matches.length === 1) return matches[0];
+      if (!matches.length && cards.length === 1) {
+        // Only a genuinely unidentified single card may fall back to the page.
+        // A known but different ID must never be relabeled with a stale URL.
+        try { if (identity(cards[0], doc).key === current.key) return cards[0]; } catch (_) { /* Show a detail-page-specific message below. */ }
+      }
+      throw new Error('当前独立页尚未加载唯一可确认的回答，请等待加载完成或刷新后重试。');
     }
     throw new Error('请打开某个回答或文章的独立页面，再点“采集当前篇”。问题列表中请直接点赞对应回答。');
   }
@@ -237,7 +306,7 @@
 
   // Pure helpers are available only to the Node/CommonJS fixture harness.
   if (typeof module === 'object' && module && module.exports) {
-    module.exports = {canonical, identity, plainText, extract, active, voteButton, likeTarget, manualTarget, cardForIdentity, relocateLike, stableActive, localDate};
+    module.exports = {canonical, readZopIdentity, identity, plainText, extract, active, voteButton, likeTarget, manualTarget, cardForIdentity, relocateLike, stableActive, localDate};
     return;
   }
 
@@ -261,7 +330,7 @@
     :host{all:initial}*{box-sizing:border-box}button,input{font:inherit}button{cursor:pointer;border:1px solid #d8dce3;border-radius:9px;background:#fff;color:#233044;padding:8px 10px}button:hover{background:#edf4ff}button:disabled{opacity:.6;cursor:wait}
     .wrap{font:13px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#223149}.toggle{display:block;margin-left:auto;color:white;background:#2769ca;border:none;box-shadow:0 3px 18px #0002;max-width:calc(100vw - 36px)}.toggle:hover{background:#1659ba}.toggle[data-state="warning"]{background:#925b14}.toggle[data-state="error"]{background:#a43131}
     .panel{width:310px;max-width:calc(100vw - 36px);background:#fff;border:1px solid #dce2eb;border-radius:14px;padding:15px;margin-bottom:9px;box-shadow:0 7px 30px #0002}.panel[hidden]{display:none}.head{font-size:16px;font-weight:700;margin-bottom:8px}.actions{display:flex;gap:6px;flex-wrap:wrap;margin:11px 0}label{display:block}input{margin-right:6px}.note{font-size:12px;line-height:1.6;color:#52627a;white-space:pre-wrap;overflow-wrap:anywhere}.count{margin:7px 0;color:#52627a}a{color:#2769ca}
-    </style><div class="wrap"><section class="panel" hidden><div class="head">知乎笔记助手 · 0.1.7</div><label><input type="checkbox" checked>点赞后自动采集</label><div class="count">正在读取本地队列…</div><div class="actions"><button data-action="manual">采集当前篇</button><button data-action="sync">同步</button><button data-action="export">导出正文 JSON</button><button data-action="notebook">打开笔记本</button><a data-action="original" hidden target="_blank" rel="noopener noreferrer">打开这篇回答 / 文章 ↗</a></div><div class="note" role="status" aria-live="polite"></div></section><button class="toggle" aria-expanded="false">知乎笔记 · 启动中</button></div>`;
+    </style><div class="wrap"><section class="panel" hidden><div class="head">知乎笔记助手 · 0.1.8</div><label><input type="checkbox" checked>点赞后自动采集</label><div class="count">正在读取本地队列…</div><div class="actions"><button data-action="manual">采集当前篇</button><button data-action="sync">同步</button><button data-action="export">导出正文 JSON</button><button data-action="notebook">打开笔记本</button><a data-action="original" hidden target="_blank" rel="noopener noreferrer">打开这篇回答 / 文章 ↗</a></div><div class="note" role="status" aria-live="polite"></div></section><button class="toggle" aria-expanded="false">知乎笔记 · 启动中</button></div>`;
   document.documentElement.appendChild(host);
   const panel = shadow.querySelector('.panel');
   const toggle = shadow.querySelector('.toggle');
